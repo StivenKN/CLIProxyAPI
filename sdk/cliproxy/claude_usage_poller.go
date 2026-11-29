@@ -4,20 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
 const (
-	claudeUsageURL       = "https://api.anthropic.com/api/oauth/usage"
 	claudeUsageFirstPoll = 15 * time.Second
 	// The loop wakes every claudeUsageTick to prime idle windows, but polls a
 	// credential at most every claudeUsagePollEvery: weekly resets move once a
@@ -56,9 +54,11 @@ type claudeUsageResponse struct {
 func (s *Service) runClaudeUsagePoller(ctx context.Context) {
 	timer := time.NewTimer(claudeUsageFirstPoll)
 	defer timer.Stop()
-	// nextPollAt holds when each credential is due for a poll, and primedUntil
-	// the hold after a prime. Only this goroutine touches them.
+	// nextPollAt holds when each credential is due for a poll, failing which
+	// credentials' last poll failed, and primedUntil the hold after a prime.
+	// Only this goroutine touches them.
 	nextPollAt := make(map[string]time.Time)
+	failing := make(map[string]bool)
 	primedUntil := make(map[string]time.Time)
 	for {
 		select {
@@ -66,7 +66,7 @@ func (s *Service) runClaudeUsagePoller(ctx context.Context) {
 			return
 		case <-timer.C:
 			if s.resetFirstRoutingActive() {
-				s.pollClaudeUsage(ctx, nextPollAt)
+				s.pollClaudeUsage(ctx, nextPollAt, failing)
 				s.primeQuotaWindows(ctx, primedUntil)
 			}
 			timer.Reset(claudeUsageTick)
@@ -80,7 +80,9 @@ func (s *Service) resetFirstRoutingActive() bool {
 	return s.cfg != nil && normalizedRoutingRuntimeState(s.cfg).strategy == "reset-first"
 }
 
-func (s *Service) pollClaudeUsage(ctx context.Context, nextPollAt map[string]time.Time) {
+// pollClaudeUsage logs a credential's first failed poll at Warn and repeats
+// at Debug until a poll succeeds again.
+func (s *Service) pollClaudeUsage(ctx context.Context, nextPollAt map[string]time.Time, failing map[string]bool) {
 	if s.coreManager == nil {
 		return
 	}
@@ -95,9 +97,16 @@ func (s *Service) pollClaudeUsage(ctx context.Context, nextPollAt map[string]tim
 		usage, errFetch := s.fetchClaudeUsage(ctx, auth)
 		if errFetch != nil {
 			nextPollAt[auth.ID] = now.Add(claudeUsageRetryAfter)
-			log.WithField("auth_id", auth.ID).Debugf("claude usage poll failed, retrying in %s: %v", claudeUsageRetryAfter, errFetch)
+			entry := log.WithField("auth_id", auth.ID)
+			if failing[auth.ID] {
+				entry.Debugf("claude usage poll failed, retrying in %s: %v", claudeUsageRetryAfter, errFetch)
+			} else {
+				failing[auth.ID] = true
+				entry.Warnf("claude usage poll failed, retrying in %s: %v", claudeUsageRetryAfter, errFetch)
+			}
 			continue
 		}
+		delete(failing, auth.ID)
 		nextPollAt[auth.ID] = now.Add(claudeUsagePollEvery)
 		s.coreManager.ObserveQuotaHeaders(ctx, auth.ID, claudeUsageHeaders(usage))
 	}
@@ -117,44 +126,20 @@ func claudeAccessToken(auth *coreauth.Auth) string {
 	return strings.TrimSpace(token)
 }
 
-// fetchClaudeUsage reads a credential's usage windows.
+// fetchClaudeUsage reads a credential's usage windows through the same
+// Claude Code-shaped OAuth client the proxy uses for token refresh and profile
+// lookups, so the poll doesn't present a different TLS and header fingerprint.
 func (s *Service) fetchClaudeUsage(ctx context.Context, auth *coreauth.Auth) (claudeUsageResponse, error) {
 	var usage claudeUsageResponse
-	client := &http.Client{}
-	transport, _, errProxy := proxyutil.BuildHTTPTransport(s.antigravityModelFetchProxyURL(auth))
-	if errProxy != nil {
-		return usage, fmt.Errorf("build transport: %w", errProxy)
-	}
-	if transport != nil {
-		client.Transport = transport
-		defer transport.CloseIdleConnections()
-	}
+	s.cfgMu.RLock()
+	cfg := s.cfg
+	s.cfgMu.RUnlock()
 
 	reqCtx, cancel := context.WithTimeout(ctx, claudeUsageRequestTimeout)
 	defer cancel()
-	req, errReq := http.NewRequestWithContext(reqCtx, http.MethodGet, claudeUsageURL, nil)
-	if errReq != nil {
-		return usage, errReq
-	}
-	req.Header.Set("Authorization", "Bearer "+claudeAccessToken(auth))
-	req.Header.Set("Anthropic-Beta", "oauth-2025-04-20")
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, errDo := client.Do(req)
-	if errDo != nil {
-		return usage, errDo
-	}
-	defer func() {
-		if errClose := resp.Body.Close(); errClose != nil {
-			log.Debugf("claude usage poll: close body: %v", errClose)
-		}
-	}()
-	body, errRead := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if errRead != nil {
-		return usage, errRead
-	}
-	if resp.StatusCode != http.StatusOK {
-		return usage, fmt.Errorf("status %d", resp.StatusCode)
+	body, errFetch := claudeauth.NewClaudeAuthWithProxyURL(cfg, auth.ProxyURL).FetchOAuthUsage(reqCtx, claudeAccessToken(auth))
+	if errFetch != nil {
+		return usage, errFetch
 	}
 	if errDecode := json.Unmarshal(body, &usage); errDecode != nil {
 		return usage, fmt.Errorf("decode usage: %w", errDecode)

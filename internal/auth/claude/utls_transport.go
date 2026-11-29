@@ -31,7 +31,7 @@ var claudeOAuthRefreshHeaderOrder = []string{
 
 // claudeOAuthInspectHeaderOrder is the order the native client emits for the
 // authenticated Axios GET lookups on the OAuth control plane, covering both the
-// account profile and the claude_cli roles companion request.
+// account profile, the claude_cli roles companion request and the usage lookup.
 var claudeOAuthInspectHeaderOrder = []string{
 	"Accept",
 	"Content-Type",
@@ -48,6 +48,7 @@ var claudeOAuthInspectHeaderOrder = []string{
 var claudeOAuthInspectTargets = []string{
 	"/api/oauth/profile",
 	"/api/oauth/claude_cli/roles",
+	"/api/oauth/usage",
 }
 
 func claudeOAuthRequestHeaderOrder(method, requestTarget string) []string {

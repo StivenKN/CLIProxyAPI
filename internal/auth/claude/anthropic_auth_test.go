@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -627,5 +628,49 @@ func TestUpdateTokenStoragePreservesAccountWhenRefreshOmitsIt(t *testing.T) {
 	}
 	if storage.OrganizationUUID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" || storage.OrganizationName != "Example Org" {
 		t.Fatalf("organization = %q/%q, want preserved", storage.OrganizationUUID, storage.OrganizationName)
+	}
+}
+
+func TestFetchOAuthUsageUsesAxiosControlPlaneShape(t *testing.T) {
+	auth := &ClaudeAuth{
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodGet || req.URL.String() != UsageURL {
+					t.Fatalf("usage request = %s %s, want GET %s", req.Method, req.URL, UsageURL)
+				}
+				wantHeaders := map[string]string{
+					"Authorization":   "Bearer test-access",
+					"Anthropic-Beta":  "oauth-2025-04-20",
+					"Accept":          "application/json, text/plain, */*",
+					"Content-Type":    "application/json",
+					"Cache-Control":   "no-cache",
+					"User-Agent":      "axios/1.15.2",
+					"Accept-Encoding": "gzip, compress, deflate, br",
+					"Connection":      "close",
+				}
+				for name, want := range wantHeaders {
+					if got := req.Header.Get(name); got != want {
+						t.Fatalf("%s = %q, want %q", name, got, want)
+					}
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"five_hour":{"utilization":12.5}}`)),
+					Header:     make(http.Header),
+					Request:    req,
+				}, nil
+			}),
+		},
+	}
+
+	body, errUsage := auth.FetchOAuthUsage(context.Background(), "test-access")
+	if errUsage != nil {
+		t.Fatalf("FetchOAuthUsage() error = %v", errUsage)
+	}
+	if string(body) != `{"five_hour":{"utilization":12.5}}` {
+		t.Fatalf("body = %s, want upstream usage body", body)
+	}
+	if got, want := claudeOAuthRequestHeaderOrder(http.MethodGet, "/api/oauth/usage"), claudeOAuthInspectHeaderOrder; !reflect.DeepEqual(got, want) {
+		t.Fatalf("usage header order = %v, want the authenticated GET order %v", got, want)
 	}
 }
