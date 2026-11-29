@@ -2201,3 +2201,125 @@ func TestKimiExecutor_ResponsesCompactionTriggerAndReplay_Issue6781(t *testing.T
 	}
 	assertStatusErr(t, errIncStream, http.StatusBadGateway)
 }
+
+func kimiChatStreamTestContext(t *testing.T, alias, sse string) (context.Context, *multiProviderUsageCapture) {
+	t.Helper()
+	capture := &multiProviderUsageCapture{alias: alias, records: make(chan coreusage.Record, 4)}
+	coreusage.RegisterNamedPlugin(t.Name(), capture)
+	t.Cleanup(func() {
+		coreusage.RegisterNamedPlugin(t.Name(), multiProviderNoopUsagePlugin{})
+	})
+	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", kimiRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sse)),
+		}, nil
+	}))
+	return coreusage.WithRequestedModelAlias(ctx, alias), capture
+}
+
+func runKimiChatStream(t *testing.T, ctx context.Context) ([]cliproxyexecutor.StreamChunk, error) {
+	t.Helper()
+	executor := NewKimiExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{
+		Provider:   "kimi",
+		Attributes: map[string]string{},
+		Metadata:   map[string]any{"access_token": "test-key"},
+	}
+	payload := []byte(`{"model":"kimi-k2.8","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+	result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{
+		Model:   "kimi-k2.8",
+		Payload: payload,
+	}, cliproxyexecutor.Options{
+		SourceFormat:    sdktranslator.FormatOpenAI,
+		OriginalRequest: payload,
+		Stream:          true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var chunks []cliproxyexecutor.StreamChunk
+	for chunk := range result.Chunks {
+		chunks = append(chunks, chunk)
+	}
+	return chunks, nil
+}
+
+// Kimi can answer HTTP 200, stream some deltas, then send an error object as a
+// data frame. That frame must fail the stream instead of reaching the client.
+func TestKimiExecutorChatStreamSurfacesMidStreamErrorFrame(t *testing.T) {
+	const alias = "kimi-chat-stream-error-frame-test"
+	ctx, capture := kimiChatStreamTestContext(t, alias,
+		"data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"kimi-k2.8\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"}}]}\n\n"+
+			"data: {\"error\":{\"message\":\"engine overloaded\",\"type\":\"rate_limit_reached_error\",\"code\":429}}\n\n"+
+			"data: [DONE]\n\n")
+
+	chunks, err := runKimiChatStream(t, ctx)
+	if err != nil {
+		t.Fatalf("ExecuteStream() error = %v", err)
+	}
+
+	var streamErr error
+	var content strings.Builder
+	for _, chunk := range chunks {
+		if chunk.Err != nil {
+			if streamErr != nil {
+				t.Fatalf("got more than one chunk error: %v, then %v", streamErr, chunk.Err)
+			}
+			streamErr = chunk.Err
+			continue
+		}
+		if streamErr != nil {
+			t.Fatalf("payload chunk after the stream error: %s", chunk.Payload)
+		}
+		content.Write(chunk.Payload)
+	}
+	if !strings.Contains(content.String(), "partial") {
+		t.Fatalf("delta before the error frame was not forwarded; payloads = %q", content.String())
+	}
+	if strings.Contains(content.String(), "engine overloaded") {
+		t.Fatalf("upstream error frame was forwarded as content: %q", content.String())
+	}
+	if streamErr == nil {
+		t.Fatalf("expected a chunk error for the upstream error frame; payloads = %q", content.String())
+	}
+	var statusCoder interface{ StatusCode() int }
+	if !errors.As(streamErr, &statusCoder) {
+		t.Fatalf("chunk error %T does not carry a status code", streamErr)
+	}
+	if got := statusCoder.StatusCode(); got != http.StatusBadGateway {
+		t.Fatalf("chunk error status = %d, want %d", got, http.StatusBadGateway)
+	}
+	if !strings.Contains(streamErr.Error(), "engine overloaded") {
+		t.Fatalf("chunk error = %q, want the upstream error payload", streamErr.Error())
+	}
+
+	record := capture.await(t)
+	if !record.Failed {
+		t.Fatalf("usage record Failed = false, want true for a stream that ended in an error frame")
+	}
+}
+
+// A stream that finishes without a usage frame must still leave a usage record.
+func TestKimiExecutorChatStreamWithoutUsageFrameStillPublishesUsage(t *testing.T) {
+	const alias = "kimi-chat-stream-no-usage-test"
+	ctx, capture := kimiChatStreamTestContext(t, alias,
+		"data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"kimi-k2.8\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n"+
+			"data: [DONE]\n\n")
+
+	chunks, err := runKimiChatStream(t, ctx)
+	if err != nil {
+		t.Fatalf("ExecuteStream() error = %v", err)
+	}
+	for _, chunk := range chunks {
+		if chunk.Err != nil {
+			t.Fatalf("unexpected chunk error: %v", chunk.Err)
+		}
+	}
+
+	record := capture.await(t)
+	if record.Failed {
+		t.Fatalf("usage record Failed = true, want false for a clean stream")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,5 +216,56 @@ func TestForwardStreamResetsKeepAliveOnEachChunk(t *testing.T) {
 	}
 	if got := recorder.Body.String(); got != "data: {\"part\":1}\n\ndata: {\"part\":2}\n\n" {
 		t.Fatalf("body = %q, want two data chunks", got)
+	}
+}
+
+// A stream that fails after headers are sent keeps its 200 status, so the
+// access log line only shows the failure if ForwardStream records it as a gin
+// error.
+func TestForwardStreamRecordsTerminalErrorForAccessLog(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	disabledKeepAlive := time.Duration(0)
+	cases := map[string]func(data chan []byte, errs chan *interfaces.ErrorMessage){
+		"error channel": func(data chan []byte, errs chan *interfaces.ErrorMessage) {
+			errs <- &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errors.New("connection reset by peer")}
+		},
+		"error frame in chunk": func(data chan []byte, errs chan *interfaces.ErrorMessage) {
+			data <- []byte("data: {}\n\n")
+		},
+		"data closed with close error": func(data chan []byte, errs chan *interfaces.ErrorMessage) {
+			close(data)
+		},
+	}
+	for name, feed := range cases {
+		t.Run(name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			data := make(chan []byte, 1)
+			errs := make(chan *interfaces.ErrorMessage, 1)
+			feed(data, errs)
+
+			h := &BaseAPIHandler{}
+			h.ForwardStream(c, recorder, func(error) {}, data, errs, StreamForwardOptions{
+				KeepAliveInterval:  &disabledKeepAlive,
+				WriteTerminalError: func(*interfaces.ErrorMessage) {},
+				CloseError: func() *interfaces.ErrorMessage {
+					if name != "data closed with close error" {
+						return nil
+					}
+					return &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errors.New("connection reset by peer")}
+				},
+				ChunkError: func() *interfaces.ErrorMessage {
+					if name != "error frame in chunk" {
+						return nil
+					}
+					return &interfaces.ErrorMessage{StatusCode: http.StatusTooManyRequests, Error: errors.New("connection reset by peer")}
+				},
+			})
+
+			if got := c.Errors.ByType(gin.ErrorTypePrivate).String(); !strings.Contains(got, "connection reset by peer") {
+				t.Fatalf("gin errors = %q, want the stream failure", got)
+			}
+		})
 	}
 }
