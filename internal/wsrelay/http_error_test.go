@@ -21,6 +21,7 @@ func TestDecodeErrorWithoutErrorStatusHasNoStatus(t *testing.T) {
 	for _, payload := range []map[string]any{
 		{"error": "boom"},
 		{"error": "boom", "status": float64(http.StatusOK)},
+		{"error": "boom", "status": float64(1000)},
 	} {
 		if got := clienterror.HTTPStatusFromError(decodeError(payload)); got != 0 {
 			t.Fatalf("HTTPStatusFromError(%v) = %d, want 0", payload, got)

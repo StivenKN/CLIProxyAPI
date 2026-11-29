@@ -245,9 +245,9 @@ func decodeError(payload map[string]any) error {
 		message = "wsrelay: upstream error"
 	}
 	err := &relayError{msg: fmt.Sprintf("%s (status=%d)", message, status)}
-	// Only an error status classifies the failure; anything else stays 0 so a
-	// malformed message can't turn an error into a success response.
-	if status >= http.StatusBadRequest {
+	// Only a valid error status (4xx/5xx) classifies the failure; anything else
+	// stays 0 so a malformed message can't become a success or invalid response.
+	if status >= http.StatusBadRequest && status <= 599 {
 		err.status = status
 	}
 	return err
