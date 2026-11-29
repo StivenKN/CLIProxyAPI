@@ -73,6 +73,7 @@ type Watcher struct {
 	pluginAuthParser           synthesizer.PluginAuthParser
 	mirroredAuthDir            string
 	oldConfigYaml              []byte
+	nowFunc                    func() time.Time // Overrides time.Now for event timestamps in tests.
 }
 
 // AuthUpdateAction represents the type of change detected in auth sources.

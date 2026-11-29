@@ -171,6 +171,7 @@ func (h *BaseAPIHandler) ForwardStream(c *gin.Context, flusher http.Flusher, can
 				terminalErr = opts.CloseError()
 			}
 			if terminalErr != nil {
+				recordStreamError(c, terminalErr)
 				if opts.WriteTerminalError != nil {
 					opts.WriteTerminalError(terminalErr)
 				}
@@ -204,6 +205,7 @@ func (h *BaseAPIHandler) ForwardStream(c *gin.Context, flusher http.Flusher, can
 					chunkErr = opts.NormalizeTerminalError(chunkErr)
 				}
 				if chunkErr != nil {
+					recordStreamError(c, chunkErr)
 					cancel(chunkErr.Error)
 				} else {
 					cancel(nil)
@@ -237,6 +239,7 @@ func (h *BaseAPIHandler) ForwardStream(c *gin.Context, flusher http.Flusher, can
 				if opts.NormalizeTerminalError != nil {
 					terminalErr = opts.NormalizeTerminalError(terminalErr)
 				}
+				recordStreamError(c, terminalErr)
 				if opts.WriteTerminalError != nil {
 					opts.WriteTerminalError(terminalErr)
 					if !flush() {
@@ -257,4 +260,14 @@ func (h *BaseAPIHandler) ForwardStream(c *gin.Context, flusher http.Flusher, can
 			}
 		}
 	}
+}
+
+// recordStreamError attaches a stream's terminal error to the gin context. The
+// response status was already sent as 200, so the access log line shows the
+// failure only through gin errors.
+func recordStreamError(c *gin.Context, errMsg *interfaces.ErrorMessage) {
+	if c == nil || errMsg == nil || errMsg.Error == nil {
+		return
+	}
+	_ = c.Error(errMsg.Error)
 }
