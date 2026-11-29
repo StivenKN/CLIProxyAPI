@@ -2312,6 +2312,68 @@ func TestConfigReloadSurvivesAtomicSave(t *testing.T) {
 	waitForPort(1003)
 }
 
+// On kqueue, fsnotify can drop the watch on a config file that a save replaced
+// while still reporting the replacement as a config event. The reload that
+// event schedules must restore the watch so later in-place writes are seen.
+func TestConfigReloadRestoresDroppedConfigFileWatch(t *testing.T) {
+	tmpDir := t.TempDir()
+	authDir := filepath.Join(tmpDir, "auth")
+	if err := os.MkdirAll(authDir, 0o755); err != nil {
+		t.Fatalf("failed to create auth dir: %v", err)
+	}
+	configPath := filepath.Join(tmpDir, "config.yaml")
+	writeConfig := func(port int) {
+		t.Helper()
+		data := fmt.Sprintf("port: %d\nauth-dir: %s\n", port, authDir)
+		if err := os.WriteFile(configPath, []byte(data), 0o644); err != nil {
+			t.Fatalf("failed to write config: %v", err)
+		}
+	}
+	writeConfig(1000)
+
+	ports := make(chan int, 16)
+	w, err := NewWatcher(configPath, authDir, func(cfg *config.Config) { ports <- cfg.Port })
+	if err != nil {
+		t.Fatalf("failed to create watcher: %v", err)
+	}
+	w.SetConfig(&config.Config{Port: 1000, AuthDir: authDir})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := w.Start(ctx); err != nil {
+		t.Fatalf("failed to start watcher: %v", err)
+	}
+	defer func() { _ = w.Stop() }()
+
+	waitForPort := func(want int) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case got := <-ports:
+				if got == want {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for reload with port %d", want)
+			}
+		}
+	}
+	waitForPort(1000) // Initial load from Start.
+
+	// The state fsnotify's kqueue backend can leave behind: no watch on the
+	// config file, only on its directory. Then the save's config event arrives.
+	if err := w.watcher.Remove(configPath); err != nil {
+		t.Fatalf("failed to drop config file watch: %v", err)
+	}
+	writeConfig(1001)
+	w.handleEvent(fsnotify.Event{Name: configPath, Op: fsnotify.Rename})
+	waitForPort(1001)
+
+	// A later in-place write must still be seen.
+	writeConfig(1002)
+	waitForPort(1002)
+}
+
 // When the auth dir starts as the config dir, moving auth-dir elsewhere must not
 // drop the shared directory watch that config hot reload depends on.
 func TestConfigReloadSurvivesAuthDirMovingOffConfigDir(t *testing.T) {
