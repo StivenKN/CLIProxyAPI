@@ -1008,3 +1008,64 @@ func TestConvertOpenAIRequestToAntigravity_SanitizesClaudeToolIDs_MissingRespons
 		t.Fatalf("ValidateGeminiFunctionCallPairing failed: %v; output=%s", errPairing, out)
 	}
 }
+
+func TestConvertOpenAIRequestToAntigravity_ToolMessageContentShapes(t *testing.T) {
+	cases := []struct {
+		name       string
+		content    string
+		wantResult string
+		wantImages [][2]string
+	}{
+		{
+			name:       "string",
+			content:    `"sunny"`,
+			wantResult: "sunny",
+		},
+		{
+			name:       "text parts",
+			content:    `[{"type":"text","text":"line one"},{"type":"text","text":"line two"}]`,
+			wantResult: "line one\nline two",
+		},
+		{
+			name:       "text and data url image",
+			content:    `[{"type":"text","text":"screenshot taken"},{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}}]`,
+			wantResult: "screenshot taken",
+			wantImages: [][2]string{{"image/png", "QUJD"}},
+		},
+		{
+			name:       "remote image url stays as text",
+			content:    `[{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]`,
+			wantResult: "see\nhttps://example.com/a.png",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inputJSON := `{
+				"model": "gemini-3-flash",
+				"messages": [
+					{"role": "user", "content": "go"},
+					{"role": "assistant", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "tool_a", "arguments": "{}"}}]},
+					{"role": "tool", "tool_call_id": "call_1", "content": ` + tc.content + `}
+				]
+			}`
+			out, _ := ConvertOpenAIRequestToAntigravity("gemini-3-flash", []byte(inputJSON), false)
+			fr := ojson.GetBytesNoCopy(out, "request.contents.2.parts.0.functionResponse")
+			result := fr.Get("response.result")
+			if result.Type != ojson.String || result.String() != tc.wantResult {
+				t.Fatalf("result = %s, want string %q; functionResponse=%s", result.Raw, tc.wantResult, fr.Raw)
+			}
+			parts := fr.Get("parts").Array()
+			if len(parts) != len(tc.wantImages) {
+				t.Fatalf("got %d functionResponse.parts, want %d; functionResponse=%s", len(parts), len(tc.wantImages), fr.Raw)
+			}
+			for i, want := range tc.wantImages {
+				if got := parts[i].Get("inlineData.mimeType").String(); got != want[0] {
+					t.Fatalf("parts.%d mimeType = %q, want %q", i, got, want[0])
+				}
+				if got := parts[i].Get("inlineData.data").String(); got != want[1] {
+					t.Fatalf("parts.%d data = %q, want %q", i, got, want[1])
+				}
+			}
+		})
+	}
+}
