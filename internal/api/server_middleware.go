@@ -532,6 +532,8 @@ func accessAuthMiddleware(manager *sdkaccess.Manager, realtimeError bool) gin.Ha
 		}
 
 		closeUnconsumedRequestOnAbort(c)
+		// The access log line appends gin errors, so the rejection reason is logged.
+		_ = c.Error(err)
 		statusCode := err.HTTPStatusCode()
 		if statusCode >= http.StatusInternalServerError {
 			log.Errorf("authentication middleware error: %v", err)

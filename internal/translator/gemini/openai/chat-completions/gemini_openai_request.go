@@ -266,7 +266,7 @@ func convertOpenAIRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 					}
 
 					// Collect tool responses scoped to this assistant turn.
-					turnToolResponses := map[string]string{}
+					turnToolResponses := map[string]ojson.Result{}
 					for j := i + 1; j < len(arr); j++ {
 						nextRole := arr[j].Get("role").String()
 						if nextRole == "assistant" {
@@ -275,8 +275,7 @@ func convertOpenAIRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 						if nextRole == "tool" {
 							callID := arr[j].Get("tool_call_id").String()
 							if callID != "" {
-								c := arr[j].Get("content")
-								turnToolResponses[callID] = c.Raw
+								turnToolResponses[callID] = arr[j].Get("content")
 							}
 						}
 					}
@@ -286,11 +285,27 @@ func convertOpenAIRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 					for _, call := range toolCalls {
 						partDoc := ojson.NewDocString(`{"functionResponse":{"name":"","response":{"result":""}}}`)
 						_ = partDoc.Set("functionResponse.name", call.name)
-						response := turnToolResponses[call.id]
-						if response == "" {
+						content := turnToolResponses[call.id]
+						var response string
+						var images []translatorcommon.OpenAIToolContentImage
+						switch {
+						case content.Type == ojson.String:
+							response = content.String()
+						case content.IsArray():
+							response, images = translatorcommon.ConvertOpenAIToolContentParts(content)
+						default:
+							response = content.Raw
+						}
+						if response == "" && len(images) == 0 {
 							response = "{}"
 						}
-						_ = partDoc.Set("functionResponse.response.result", []byte(response))
+						_ = partDoc.Set("functionResponse.response.result", response)
+						for _, img := range images {
+							imagePartDoc := ojson.NewDocString(`{"inlineData":{"mimeType":"","data":""}}`)
+							_ = imagePartDoc.Set("inlineData.mimeType", img.MimeType)
+							_ = imagePartDoc.Set("inlineData.data", img.Data)
+							_ = partDoc.SetRawBytes("functionResponse.parts.-1", imagePartDoc.Bytes())
+						}
 						responseParts = append(responseParts, partDoc.Bytes())
 					}
 					if len(responseParts) > 0 {

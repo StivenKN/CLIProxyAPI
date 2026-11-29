@@ -615,8 +615,8 @@ func TestConvertOpenAIRequestToGemini_MultiTurnRepeatedToolCallID_Issue5933(t *t
 	if resp1Name != "glob" {
 		t.Fatalf("turn 1 functionResponse.name = %q, want glob (got overwritten by subsequent turn)", resp1Name)
 	}
-	if resp1Result != `"[\"main.go\"]"` {
-		t.Fatalf("turn 1 functionResponse result = %q, want %q", resp1Result, `"[\"main.go\"]"`)
+	if resp1Result != `["main.go"]` {
+		t.Fatalf("turn 1 functionResponse result = %q, want %q", resp1Result, `["main.go"]`)
 	}
 
 	// In Turn 2 (contents[4] = model functionCall, contents[5] = user functionResponse):
@@ -631,8 +631,8 @@ func TestConvertOpenAIRequestToGemini_MultiTurnRepeatedToolCallID_Issue5933(t *t
 	if resp2Name != "read" {
 		t.Fatalf("turn 2 functionResponse.name = %q, want read", resp2Name)
 	}
-	if resp2Result != `"package main"` {
-		t.Fatalf("turn 2 functionResponse result = %q, want %q", resp2Result, `"package main"`)
+	if resp2Result != "package main" {
+		t.Fatalf("turn 2 functionResponse result = %q, want %q", resp2Result, "package main")
 	}
 
 	// Verify pairing validator passes without error
@@ -665,11 +665,11 @@ func TestConvertOpenAIRequestToGemini_ParallelAndOutOfOrderToolResponses(t *test
 	resp1Name := ojson.GetBytesNoCopy(out, "contents.2.parts.1.functionResponse.name").String()
 	resp1Result := ojson.GetBytesNoCopy(out, "contents.2.parts.1.functionResponse.response.result").String()
 
-	if resp0Name != "tool_a" || resp0Result != `"res_a"` {
-		t.Fatalf("part 0 want tool_a / \"res_a\", got %s / %s", resp0Name, resp0Result)
+	if resp0Name != "tool_a" || resp0Result != "res_a" {
+		t.Fatalf("part 0 want tool_a / res_a, got %s / %s", resp0Name, resp0Result)
 	}
-	if resp1Name != "tool_b" || resp1Result != `"res_b"` {
-		t.Fatalf("part 1 want tool_b / \"res_b\", got %s / %s", resp1Name, resp1Result)
+	if resp1Name != "tool_b" || resp1Result != "res_b" {
+		t.Fatalf("part 1 want tool_b / res_b, got %s / %s", resp1Name, resp1Result)
 	}
 
 	if errPairing := signature.ValidateGeminiFunctionCallPairing(out); errPairing != nil {
@@ -1296,6 +1296,67 @@ func TestConvertOpenAIRequestToGemini_MapsStop(t *testing.T) {
 
 			if got := ojson.GetBytes(result, "generationConfig.stopSequences").Raw; got != tc.want {
 				t.Fatalf("generationConfig.stopSequences = %s, want %s. output=%s", got, tc.want, result)
+			}
+		})
+	}
+}
+
+func TestConvertOpenAIRequestToGemini_ToolMessageContentShapes(t *testing.T) {
+	cases := []struct {
+		name       string
+		content    string
+		wantResult string
+		wantImages [][2]string
+	}{
+		{
+			name:       "string",
+			content:    `"sunny"`,
+			wantResult: "sunny",
+		},
+		{
+			name:       "text parts",
+			content:    `[{"type":"text","text":"line one"},{"type":"text","text":"line two"}]`,
+			wantResult: "line one\nline two",
+		},
+		{
+			name:       "text and data url image",
+			content:    `[{"type":"text","text":"screenshot taken"},{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}}]`,
+			wantResult: "screenshot taken",
+			wantImages: [][2]string{{"image/png", "QUJD"}},
+		},
+		{
+			name:       "remote image url stays as text",
+			content:    `[{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]`,
+			wantResult: "see\nhttps://example.com/a.png",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inputJSON := `{
+				"model": "gemini-3-flash",
+				"messages": [
+					{"role": "user", "content": "go"},
+					{"role": "assistant", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "tool_a", "arguments": "{}"}}]},
+					{"role": "tool", "tool_call_id": "call_1", "content": ` + tc.content + `}
+				]
+			}`
+			out, _ := ConvertOpenAIRequestToGemini("gemini-3-flash", []byte(inputJSON), false)
+			fr := ojson.GetBytesNoCopy(out, "contents.2.parts.0.functionResponse")
+			result := fr.Get("response.result")
+			if result.Type != ojson.String || result.String() != tc.wantResult {
+				t.Fatalf("result = %s, want string %q; functionResponse=%s", result.Raw, tc.wantResult, fr.Raw)
+			}
+			parts := fr.Get("parts").Array()
+			if len(parts) != len(tc.wantImages) {
+				t.Fatalf("got %d functionResponse.parts, want %d; functionResponse=%s", len(parts), len(tc.wantImages), fr.Raw)
+			}
+			for i, want := range tc.wantImages {
+				if got := parts[i].Get("inlineData.mimeType").String(); got != want[0] {
+					t.Fatalf("parts.%d mimeType = %q, want %q", i, got, want[0])
+				}
+				if got := parts[i].Get("inlineData.data").String(); got != want[1] {
+					t.Fatalf("parts.%d data = %q, want %q", i, got, want[1])
+				}
 			}
 		})
 	}

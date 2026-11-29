@@ -295,7 +295,7 @@ func convertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 					}
 
 					// Collect tool responses scoped to this assistant turn.
-					turnToolResponses := map[string]string{}
+					turnToolResponses := map[string]ojson.Result{}
 					for j := i + 1; j < len(arr); j++ {
 						nextRole := arr[j].Get("role").String()
 						if nextRole == "assistant" {
@@ -304,7 +304,7 @@ func convertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 						if nextRole == "tool" {
 							callID := arr[j].Get("tool_call_id").String()
 							if callID != "" {
-								turnToolResponses[callID] = arr[j].Get("content").String()
+								turnToolResponses[callID] = arr[j].Get("content")
 							}
 						}
 					}
@@ -314,13 +314,21 @@ func convertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 						partDoc := ojson.NewDoc([]byte(`{"functionResponse":{"id":"","name":""}}`))
 						_ = partDoc.Set("functionResponse.id", call.id)
 						_ = partDoc.Set("functionResponse.name", call.name)
-						response := turnToolResponses[call.rawID]
-						if response == "" {
+						content := turnToolResponses[call.rawID]
+						response := content.String()
+						var images []translatorcommon.OpenAIToolContentImage
+						if content.IsArray() {
+							response, images = translatorcommon.ConvertOpenAIToolContentParts(content)
+						}
+						if response == "" && len(images) == 0 {
 							response = "{}"
 						}
 						// Keep it as a string instead of parsing it into JSON.
 						// Parsing it as JSON, similar to reading a JSON file with readFile, may trigger an upstream 400 error.
 						_ = partDoc.Set("functionResponse.response.result", response)
+						for _, img := range images {
+							_ = partDoc.SetRawBytes("functionResponse.parts.-1", antigravityOpenAIInlineDataPart(img.MimeType, img.Data, false))
+						}
 						responseParts = append(responseParts, partDoc.Bytes())
 					}
 					if len(responseParts) > 0 {
