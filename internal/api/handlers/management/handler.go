@@ -26,6 +26,7 @@ import (
 
 type attemptInfo struct {
 	count        int
+	pending      int // key comparisons in flight; each holds one of the remaining guesses
 	blockedUntil time.Time
 	lastActivity time.Time // track last activity for cleanup
 }
@@ -46,6 +47,7 @@ type Handler struct {
 	reloadGeneration        uint64
 	appliedReloadGeneration uint64
 	attemptsMu              sync.Mutex
+	attemptsCond            *sync.Cond              // signals attemptsMu waiters when a guess is released; created lazily
 	failedAttempts          map[string]*attemptInfo // keyed by client IP
 	authManager             *coreauth.Manager
 	tokenStore              coreauth.Store
@@ -108,8 +110,8 @@ func (h *Handler) purgeStaleAttempts() {
 	h.attemptsMu.Lock()
 	defer h.attemptsMu.Unlock()
 	for ip, ai := range h.failedAttempts {
-		// Skip if still banned
-		if !ai.blockedUntil.IsZero() && now.Before(ai.blockedUntil) {
+		// Skip if still banned or a key comparison is in flight
+		if (!ai.blockedUntil.IsZero() && now.Before(ai.blockedUntil)) || ai.pending > 0 {
 			continue
 		}
 		// Remove if idle too long
@@ -385,9 +387,8 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	ai := h.failedAttempts[clientIP]
 	if ai != nil && !ai.blockedUntil.IsZero() {
 		if now.Before(ai.blockedUntil) {
-			remaining := ai.blockedUntil.Sub(now).Round(time.Second)
 			h.attemptsMu.Unlock()
-			return false, http.StatusForbidden, fmt.Sprintf("IP banned due to too many failed attempts. Try again in %s", remaining)
+			return false, http.StatusForbidden, bannedMessage(ai.blockedUntil.Sub(now))
 		}
 		// Ban expired, reset state
 		ai.blockedUntil = time.Time{}
@@ -406,6 +407,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 			aip = &attemptInfo{}
 			h.failedAttempts[clientIP] = aip
 		}
+		h.releaseAttemptLocked(aip)
 		aip.count++
 		aip.lastActivity = time.Now()
 		if aip.count >= maxFailures {
@@ -418,6 +420,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	reset := func() {
 		h.attemptsMu.Lock()
 		if ai := h.failedAttempts[clientIP]; ai != nil {
+			h.releaseAttemptLocked(ai)
 			ai.count = 0
 			ai.blockedUntil = time.Time{}
 		}
@@ -432,6 +435,11 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	// ban; counting it let any keyless local caller lock the owner out.
 	if provided == "" {
 		return false, http.StatusUnauthorized, "missing management key"
+	}
+
+	// Every path below ends in fail() or reset(), which release this guess.
+	if msg, ok := h.reserveAttempt(clientIP, maxFailures); !ok {
+		return false, http.StatusForbidden, msg
 	}
 
 	if localClient {
@@ -456,6 +464,54 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	reset()
 
 	return true, 0, ""
+}
+
+// reserveAttempt holds one of clientIP's remaining guesses for a key
+// comparison. While every remaining guess is already in flight it waits, so
+// parallel requests can't all pass the ban check before any failure is
+// counted. It returns false and the ban message once the IP is banned.
+func (h *Handler) reserveAttempt(clientIP string, maxFailures int) (string, bool) {
+	h.attemptsMu.Lock()
+	defer h.attemptsMu.Unlock()
+	if h.attemptsCond == nil {
+		h.attemptsCond = sync.NewCond(&h.attemptsMu)
+	}
+	for {
+		ai := h.failedAttempts[clientIP]
+		if ai == nil {
+			ai = &attemptInfo{}
+			h.failedAttempts[clientIP] = ai
+		}
+		now := time.Now()
+		if !ai.blockedUntil.IsZero() {
+			if now.Before(ai.blockedUntil) {
+				return bannedMessage(ai.blockedUntil.Sub(now)), false
+			}
+			ai.blockedUntil = time.Time{}
+			ai.count = 0
+		}
+		if ai.count+ai.pending < maxFailures {
+			ai.pending++
+			ai.lastActivity = now
+			return "", true
+		}
+		h.attemptsCond.Wait()
+	}
+}
+
+// releaseAttemptLocked gives back a guess taken by reserveAttempt and wakes
+// waiters. The caller must hold attemptsMu.
+func (h *Handler) releaseAttemptLocked(ai *attemptInfo) {
+	if ai.pending > 0 {
+		ai.pending--
+	}
+	if h.attemptsCond != nil {
+		h.attemptsCond.Broadcast()
+	}
+}
+
+func bannedMessage(remaining time.Duration) string {
+	return fmt.Sprintf("IP banned due to too many failed attempts. Try again in %s", remaining.Round(time.Second))
 }
 
 // persistLocked saves the current in-memory config to disk.
