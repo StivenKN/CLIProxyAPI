@@ -1008,3 +1008,25 @@ func TestConvertOpenAIRequestToAntigravity_SanitizesClaudeToolIDs_MissingRespons
 		t.Fatalf("ValidateGeminiFunctionCallPairing failed: %v; output=%s", errPairing, out)
 	}
 }
+
+func TestConvertOpenAIRequestToAntigravity_MapsStop(t *testing.T) {
+	cases := []struct {
+		name string
+		stop string
+		want string
+	}{
+		{name: "string", stop: `"END"`, want: `["END"]`},
+		{name: "array", stop: `["A","B"]`, want: `["A","B"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inputJSON := `{"model":"gemini-3-flash","stop":` + tc.stop + `,"messages":[{"role":"user","content":"hi"}]}`
+
+			result, _ := ConvertOpenAIRequestToAntigravity("gemini-3-flash", []byte(inputJSON), false)
+
+			if got := ojson.GetBytes(result, "request.generationConfig.stopSequences").Raw; got != tc.want {
+				t.Fatalf("request.generationConfig.stopSequences = %s, want %s. output=%s", got, tc.want, result)
+			}
+		})
+	}
+}

@@ -1011,3 +1011,17 @@ func TestConvertClaudeRequestToGemini_ImageURLAndRedactedThinkingStaySkipped(t *
 		t.Fatalf("old skip paths changed the turn: %s", output)
 	}
 }
+
+func TestConvertClaudeRequestToGemini_MapsStopSequences(t *testing.T) {
+	inputJSON := []byte(`{
+		"model": "gemini-3-flash-preview",
+		"stop_sequences": ["END"],
+		"messages": [{"role": "user", "content": "hi"}]
+	}`)
+
+	output, _ := ConvertClaudeRequestToGemini("gemini-3-flash-preview", inputJSON, false)
+
+	if got := ojson.GetBytes(output, "generationConfig.stopSequences").Raw; got != `["END"]` {
+		t.Fatalf("generationConfig.stopSequences = %s, want [\"END\"]. output=%s", got, output)
+	}
+}

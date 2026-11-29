@@ -4029,3 +4029,17 @@ func TestConvertClaudeRequestToAntigravity_PreservesToolResultErrors(t *testing.
 		}
 	}
 }
+
+func TestConvertClaudeRequestToAntigravity_MapsStopSequences(t *testing.T) {
+	inputJSON := []byte(`{
+		"model": "claude-sonnet-4-5",
+		"stop_sequences": ["END"],
+		"messages": [{"role": "user", "content": "hi"}]
+	}`)
+
+	output, _ := ConvertClaudeRequestToAntigravity("claude-sonnet-4-5", inputJSON, false)
+
+	if got := ojson.GetBytes(output, "request.generationConfig.stopSequences").Raw; got != `["END"]` {
+		t.Fatalf("request.generationConfig.stopSequences = %s, want [\"END\"]. output=%s", got, output)
+	}
+}

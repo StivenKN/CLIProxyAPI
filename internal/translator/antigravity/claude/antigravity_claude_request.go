@@ -958,6 +958,9 @@ func convertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 	if v := ojson.GetBytesNoCopy(rawJSON, "top_k"); v.Exists() && v.Type == ojson.Number {
 		_ = outDoc.Set("request.generationConfig.topK", v.Num)
 	}
+	if stopSequences := common.StopSequences(ojson.GetBytesNoCopy(rawJSON, "stop_sequences")); len(stopSequences) > 0 {
+		_ = outDoc.Set("request.generationConfig.stopSequences", stopSequences)
+	}
 	if v := ojson.GetBytesNoCopy(rawJSON, "max_tokens"); v.Exists() && v.Type == ojson.Number {
 		_ = outDoc.Set("request.generationConfig.maxOutputTokens", v.Num)
 	}

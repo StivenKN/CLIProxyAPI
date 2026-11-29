@@ -71,6 +71,9 @@ func convertOpenAIRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 	if tkr := ojson.GetBytesNoCopy(rawJSON, "top_k"); tkr.Exists() && tkr.Type == ojson.Number {
 		_ = outDoc.Set("generationConfig.topK", tkr.Num)
 	}
+	if stopSequences := common.StopSequences(ojson.GetBytesNoCopy(rawJSON, "stop")); len(stopSequences) > 0 {
+		_ = outDoc.Set("generationConfig.stopSequences", stopSequences)
+	}
 
 	// OpenAI max_tokens / max_completion_tokens -> Gemini generationConfig.maxOutputTokens
 	if mt := ojson.GetBytesNoCopy(rawJSON, "max_tokens"); mt.Exists() && mt.Type == ojson.Number {
