@@ -400,6 +400,8 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 		return false, http.StatusForbidden, "remote management disabled"
 	}
 
+	reserved, settled := false, false
+
 	fail := func() {
 		h.attemptsMu.Lock()
 		aip := h.failedAttempts[clientIP]
@@ -407,7 +409,10 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 			aip = &attemptInfo{}
 			h.failedAttempts[clientIP] = aip
 		}
-		h.releaseAttemptLocked(aip)
+		if reserved && !settled {
+			settled = true
+			h.releaseAttemptLocked(aip)
+		}
 		aip.count++
 		aip.lastActivity = time.Now()
 		if aip.count >= maxFailures {
@@ -420,7 +425,10 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	reset := func() {
 		h.attemptsMu.Lock()
 		if ai := h.failedAttempts[clientIP]; ai != nil {
-			h.releaseAttemptLocked(ai)
+			if reserved && !settled {
+				settled = true
+				h.releaseAttemptLocked(ai)
+			}
 			ai.count = 0
 			ai.blockedUntil = time.Time{}
 		}
@@ -438,9 +446,22 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	}
 
 	// Every path below ends in fail() or reset(), which release this guess.
+	// The deferred release covers any path that doesn't, so a guess can never
+	// stay held and block this IP for good.
 	if msg, ok := h.reserveAttempt(clientIP, maxFailures); !ok {
 		return false, http.StatusForbidden, msg
 	}
+	reserved = true
+	defer func() {
+		h.attemptsMu.Lock()
+		if !settled {
+			settled = true
+			if ai := h.failedAttempts[clientIP]; ai != nil {
+				h.releaseAttemptLocked(ai)
+			}
+		}
+		h.attemptsMu.Unlock()
+	}()
 
 	if localClient {
 		if lp := h.localPassword; lp != "" {

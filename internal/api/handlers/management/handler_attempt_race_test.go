@@ -49,6 +49,9 @@ func TestAuthenticateManagementKey_ParallelGuessesStopAtLimit(t *testing.T) {
 		t.Fatalf("got %d compared (401) and %d banned (403), want 5 and %d; all statuses: %v",
 			statuses[http.StatusUnauthorized], statuses[http.StatusForbidden], guesses-5, statuses)
 	}
+	if ai := h.failedAttempts["100.64.0.9"]; ai == nil || ai.pending != 0 {
+		t.Fatalf("guesses still held after all requests finished: %+v", ai)
+	}
 }
 
 // The management panel sends many requests at once with the correct key; the
