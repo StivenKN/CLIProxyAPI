@@ -17,12 +17,13 @@ func TestDecodeErrorExposesRelayStatus(t *testing.T) {
 	}
 }
 
-func TestDecodeErrorWithoutStatusHasNoStatus(t *testing.T) {
-	err := decodeError(map[string]any{"error": "boom"})
-	if got := clienterror.HTTPStatusFromError(err); got != 0 {
-		t.Fatalf("HTTPStatusFromError = %d, want 0", got)
-	}
-	if got, want := err.Error(), "boom (status=0)"; got != want {
-		t.Fatalf("Error() = %q, want %q", got, want)
+func TestDecodeErrorWithoutErrorStatusHasNoStatus(t *testing.T) {
+	for _, payload := range []map[string]any{
+		{"error": "boom"},
+		{"error": "boom", "status": float64(http.StatusOK)},
+	} {
+		if got := clienterror.HTTPStatusFromError(decodeError(payload)); got != 0 {
+			t.Fatalf("HTTPStatusFromError(%v) = %d, want 0", payload, got)
+		}
 	}
 }

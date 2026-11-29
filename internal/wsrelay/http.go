@@ -244,7 +244,13 @@ func decodeError(payload map[string]any) error {
 	if message == "" {
 		message = "wsrelay: upstream error"
 	}
-	return &relayError{msg: fmt.Sprintf("%s (status=%d)", message, status), status: status}
+	err := &relayError{msg: fmt.Sprintf("%s (status=%d)", message, status)}
+	// Only an error status classifies the failure; anything else stays 0 so a
+	// malformed message can't turn an error into a success response.
+	if status >= http.StatusBadRequest {
+		err.status = status
+	}
+	return err
 }
 
 // relayError is an error reported by a websocket client. It exposes the
