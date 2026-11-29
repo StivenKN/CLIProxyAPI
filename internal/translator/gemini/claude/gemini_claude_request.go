@@ -364,6 +364,9 @@ func convertClaudeRequestToGemini(modelName string, inputRawJSON []byte, _ bool,
 	if v := ojson.GetBytesNoCopy(rawJSON, "top_k"); v.Exists() && v.Type == ojson.Number {
 		_ = outDoc.Set("generationConfig.topK", v.Num)
 	}
+	if stopSequences := common.StopSequences(ojson.GetBytesNoCopy(rawJSON, "stop_sequences")); len(stopSequences) > 0 {
+		_ = outDoc.Set("generationConfig.stopSequences", stopSequences)
+	}
 
 	common.AttachDefaultSafetySettingsDoc(outDoc, "safetySettings")
 
