@@ -232,9 +232,7 @@ func TestForwardStreamRecordsTerminalErrorForAccessLog(t *testing.T) {
 		"error frame in chunk": func(data chan []byte, errs chan *interfaces.ErrorMessage) {
 			data <- []byte("data: {}\n\n")
 		},
-		"data closed with pending error": func(data chan []byte, errs chan *interfaces.ErrorMessage) {
-			errs <- &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errors.New("connection reset by peer")}
-			close(errs)
+		"data closed with close error": func(data chan []byte, errs chan *interfaces.ErrorMessage) {
 			close(data)
 		},
 	}
@@ -251,6 +249,12 @@ func TestForwardStreamRecordsTerminalErrorForAccessLog(t *testing.T) {
 			h.ForwardStream(c, recorder, func(error) {}, data, errs, StreamForwardOptions{
 				KeepAliveInterval:  &disabledKeepAlive,
 				WriteTerminalError: func(*interfaces.ErrorMessage) {},
+				CloseError: func() *interfaces.ErrorMessage {
+					if name != "data closed with close error" {
+						return nil
+					}
+					return &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errors.New("connection reset by peer")}
+				},
 				ChunkError: func() *interfaces.ErrorMessage {
 					if name != "error frame in chunk" {
 						return nil
