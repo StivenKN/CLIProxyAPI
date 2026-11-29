@@ -140,7 +140,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 		return
 	}
 
-	now := time.Now()
+	now := w.now()
 	log.Debugf("file system event detected: %s %s", event.Op.String(), event.Name)
 
 	// Handle config file changes
@@ -159,7 +159,10 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	w.observeAuthFile(event.Name)
 
 	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-		if w.shouldDebounceRemove(normalizedName, now) {
+		// The debounce only drops repeated removes for a path that is no longer a
+		// known auth. A known auth still goes through the existence check below,
+		// so a real delete soon after an atomic save or a recreate is not lost.
+		if w.shouldDebounceRemove(normalizedName, now) && !w.isKnownAuthFile(event.Name) {
 			log.Debugf("debouncing remove event for %s", filepath.Base(event.Name))
 			return
 		}
@@ -279,6 +282,13 @@ func (w *Watcher) normalizeAuthPath(path string) string {
 		cleaned = strings.ToLower(cleaned)
 	}
 	return cleaned
+}
+
+func (w *Watcher) now() time.Time {
+	if w.nowFunc != nil {
+		return w.nowFunc()
+	}
+	return time.Now()
 }
 
 func (w *Watcher) shouldDebounceRemove(normalizedPath string, now time.Time) bool {

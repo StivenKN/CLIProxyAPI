@@ -372,6 +372,7 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 		scanner.Buffer(nil, 1_048_576) // 1MB
 		claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
 		var streamUsage helps.StreamUsageBuffer
+		defer reporter.EnsurePublished(ctx)
 		defer streamUsage.Publish(ctx, reporter)
 		var param any
 		helps.InitializeApplyPatchStream(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), body, &param)
@@ -380,6 +381,21 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 			reporter.ObserveResponseModel(line)
 			streamUsage.ObserveOpenAIStream(line)
+			// Kimi can report a failure as a data frame inside an HTTP 200 stream.
+			if trimmedLine := bytes.TrimSpace(line); bytes.HasPrefix(trimmedLine, dataTag) {
+				if streamErr, isError := openAICompatStreamDataError(bytes.TrimSpace(trimmedLine[len(dataTag):]), ""); isError {
+					loggedErr := statusErr{code: streamErr.code, msg: "upstream stream returned an error payload"}
+					helps.RecordAPIResponseError(ctx, e.cfg, loggedErr)
+					if !streamUsage.PublishFailure(ctx, reporter, loggedErr) {
+						reporter.PublishFailure(ctx, loggedErr)
+					}
+					select {
+					case out <- cliproxyexecutor.StreamChunk{Err: streamErr}:
+					case <-ctx.Done():
+					}
+					return
+				}
+			}
 			chunks := helps.TranslateStreamWithClaudeInputTokens(ctx, to, responseFormat, req.Model, helps.ApplyPatchOriginalRequest(req, opts), body, bytes.Clone(line), &param, claudeInputTokens)
 			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 			for i := range chunks {
