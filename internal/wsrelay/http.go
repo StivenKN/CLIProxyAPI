@@ -244,5 +244,23 @@ func decodeError(payload map[string]any) error {
 	if message == "" {
 		message = "wsrelay: upstream error"
 	}
-	return fmt.Errorf("%s (status=%d)", message, status)
+	err := &relayError{msg: fmt.Sprintf("%s (status=%d)", message, status)}
+	// Only a valid error status (4xx/5xx) classifies the failure; anything else
+	// stays 0 so a malformed message can't become a success or invalid response.
+	if status >= http.StatusBadRequest && status <= 599 {
+		err.status = status
+	}
+	return err
 }
+
+// relayError is an error reported by a websocket client. It exposes the
+// client's HTTP status through StatusCode so callers can classify it.
+type relayError struct {
+	msg    string
+	status int
+}
+
+func (e *relayError) Error() string { return e.msg }
+
+// StatusCode returns the HTTP status reported by the client, or 0 when absent.
+func (e *relayError) StatusCode() int { return e.status }
