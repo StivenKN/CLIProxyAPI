@@ -77,6 +77,9 @@ func convertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 	if tkr := ojson.GetBytesNoCopy(rawJSON, "top_k"); tkr.Exists() && tkr.Type == ojson.Number {
 		_ = outDoc.Set("request.generationConfig.topK", tkr.Num)
 	}
+	if stopSequences := common.StopSequences(ojson.GetBytesNoCopy(rawJSON, "stop")); len(stopSequences) > 0 {
+		_ = outDoc.Set("request.generationConfig.stopSequences", stopSequences)
+	}
 	if maxTok := ojson.GetBytesNoCopy(rawJSON, "max_tokens"); maxTok.Exists() && maxTok.Type == ojson.Number {
 		_ = outDoc.Set("request.generationConfig.maxOutputTokens", maxTok.Num)
 	} else if mct := ojson.GetBytesNoCopy(rawJSON, "max_completion_tokens"); mct.Exists() && mct.Type == ojson.Number {

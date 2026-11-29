@@ -1279,6 +1279,28 @@ func TestConvertOpenAIRequestToGemini_NonObjectToolCallArgumentsBecomeEmptyObjec
 	}
 }
 
+func TestConvertOpenAIRequestToGemini_MapsStop(t *testing.T) {
+	cases := []struct {
+		name string
+		stop string
+		want string
+	}{
+		{name: "string", stop: `"END"`, want: `["END"]`},
+		{name: "array", stop: `["A","B"]`, want: `["A","B"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inputJSON := `{"model":"gpt-5.4","stop":` + tc.stop + `,"messages":[{"role":"user","content":"hi"}]}`
+
+			result, _ := ConvertOpenAIRequestToGemini("gemini-3.1-pro-high", []byte(inputJSON), false)
+
+			if got := ojson.GetBytes(result, "generationConfig.stopSequences").Raw; got != tc.want {
+				t.Fatalf("generationConfig.stopSequences = %s, want %s. output=%s", got, tc.want, result)
+			}
+		})
+	}
+}
+
 func TestConvertOpenAIRequestToGemini_ToolMessageContentShapes(t *testing.T) {
 	cases := []struct {
 		name       string
