@@ -4,23 +4,32 @@ import (
 	"github.com/MoeForge/moego/ojson"
 )
 
+// maxGeminiStopSequences is the most stop sequences Gemini accepts; it rejects
+// a request with more.
+const maxGeminiStopSequences = 5
+
 // StopSequences converts a Claude `stop_sequences` or OpenAI `stop` value (a string
 // or an array) into the list Gemini expects in generationConfig.stopSequences.
-// Array entries are stringified as-is. It returns nil when there is nothing to set.
+// Empty entries are skipped and the list is cut to Gemini's limit, since either
+// would make Gemini reject a request that used to succeed when the field was
+// dropped. It returns nil when there is nothing to set.
 func StopSequences(value ojson.Result) []string {
 	if !value.Exists() {
 		return nil
 	}
+	var sequences []string
+	add := func(seq string) bool {
+		if seq != "" {
+			sequences = append(sequences, seq)
+		}
+		return len(sequences) < maxGeminiStopSequences
+	}
 	if value.IsArray() {
-		var sequences []string
 		value.ForEach(func(_, seq ojson.Result) bool {
-			sequences = append(sequences, seq.String())
-			return true
+			return add(seq.String())
 		})
-		return sequences
+	} else if value.Type == ojson.String {
+		add(value.String())
 	}
-	if value.Type == ojson.String {
-		return []string{value.String()}
-	}
-	return nil
+	return sequences
 }
