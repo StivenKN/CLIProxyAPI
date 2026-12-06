@@ -210,7 +210,13 @@ func (h *GeminiAPIHandler) handleInteractionsStream(c *gin.Context, cliCtx conte
 				return
 			}
 			if len(chunk.Payload) > 0 {
-				data <- chunk.Payload
+				// ForwardStream stops reading data when the client goes away;
+				// cliCtx is cancelled on every exit, so this send cannot block forever.
+				select {
+				case data <- chunk.Payload:
+				case <-cliCtx.Done():
+					return
+				}
 			}
 		}
 	}()
