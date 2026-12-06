@@ -742,6 +742,19 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 						streamUsage.Observe(usage, true)
 					}
 				}
+				// Kimi can report a failure (response.failed, an error event) inside an HTTP 200 stream.
+				if streamErr, isError := openAICompatStreamDataError(dataBytes, ""); isError {
+					loggedErr := statusErr{code: streamErr.code, msg: "upstream stream returned an error payload"}
+					helps.RecordAPIResponseError(ctx, e.cfg, loggedErr)
+					if !streamUsage.PublishFailure(ctx, reporter, loggedErr) {
+						reporter.PublishFailure(ctx, loggedErr)
+					}
+					select {
+					case out <- cliproxyexecutor.StreamChunk{Err: streamErr}:
+					case <-ctx.Done():
+					}
+					return
+				}
 			}
 
 			lines, errTransform := bridge.Stream(bytes.Clone(line))
