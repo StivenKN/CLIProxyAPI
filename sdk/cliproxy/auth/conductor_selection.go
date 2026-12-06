@@ -985,7 +985,11 @@ func selectionArgForSelector(selector Selector, routeModel string) string {
 func selectorContextForAvailableAuths(ctx context.Context, selector Selector, routeModel string) context.Context {
 	ctx = withWeightedSelectorStateModel(ctx, selector, routeModel)
 	if !isBuiltInSelector(selector) {
-		if _, sessionAffinity := selector.(*SessionAffinitySelector); !sessionAffinity {
+		_, sessionAffinity := selector.(*SessionAffinitySelector)
+		// Reset-first ranks the candidates it is given; rechecking them with the
+		// client-facing model would apply cooldowns its aliases no longer use.
+		_, resetFirst := selector.(*ResetFirstSelector)
+		if !sessionAffinity && !resetFirst {
 			return ctx
 		}
 	}
