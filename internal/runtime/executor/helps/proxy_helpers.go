@@ -121,9 +121,11 @@ const (
 	// dialed upstream connection. Keepalive is what turns a silently dead peer
 	// (NAT timeout, killed proxy, dropped mobile link) into an error in tens of
 	// seconds instead of a request that blocks on TCP retransmits. It matches
-	// net/http's DefaultTransport dialer and only probes idle sockets, so it
-	// never truncates a long stream that is still flowing.
-	proxyPoolKeepAlivePeriod = 30 * time.Second
+	// net.Dialer's default and only probes idle sockets, so it never truncates a
+	// long stream that is still flowing. It must stay under 30s: Claude streams
+	// go silent for longer than that while the model thinks, and with a 30s idle
+	// time the path to api.anthropic.com dropped them before the first probe.
+	proxyPoolKeepAlivePeriod = 15 * time.Second
 
 	// proxyPoolCapacity bounds how many credential-scoped pools stay alive.
 	//
@@ -491,10 +493,10 @@ func buildPooledBaseTransport(proxyURL string) (*http.Transport, error) {
 }
 
 // stampProxyKeepAlive enables TCP keepalive on a freshly dialed upstream
-// connection. Direct and HTTP-proxy transports inherit net/http's keepalive dialer,
-// but the SOCKS5 path dials through proxy.Direct, which leaves keepalive at the OS
-// default of hours; a peer that died silently would then pin a pooled connection for
-// that long. Keepalive only probes idle sockets, so a live stream is never cut.
+// connection and sets its idle time to proxyPoolKeepAlivePeriod. Dialers that
+// already enable keepalive (net/http's at 30s, proxy.Direct at Go's 15s default)
+// get their idle time overridden; the probe interval and count stay as dialed.
+// Keepalive only probes idle sockets, so a live stream is never cut.
 func stampProxyKeepAlive(conn net.Conn) net.Conn {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
