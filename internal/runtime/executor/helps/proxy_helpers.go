@@ -493,10 +493,10 @@ func buildPooledBaseTransport(proxyURL string) (*http.Transport, error) {
 }
 
 // stampProxyKeepAlive enables TCP keepalive on a freshly dialed upstream
-// connection. Direct and HTTP-proxy transports inherit net/http's keepalive dialer,
-// but the SOCKS5 path dials through proxy.Direct, which leaves keepalive at the OS
-// default of hours; a peer that died silently would then pin a pooled connection for
-// that long. Keepalive only probes idle sockets, so a live stream is never cut.
+// connection and sets its idle time to proxyPoolKeepAlivePeriod. Dialers that
+// already enable keepalive (net/http's at 30s, proxy.Direct at Go's 15s default)
+// get their idle time overridden; the probe interval and count stay as dialed.
+// Keepalive only probes idle sockets, so a live stream is never cut.
 func stampProxyKeepAlive(conn net.Conn) net.Conn {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {

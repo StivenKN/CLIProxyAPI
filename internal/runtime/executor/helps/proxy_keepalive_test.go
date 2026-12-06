@@ -34,7 +34,7 @@ func TestStampProxyKeepAliveProbesBeforeThirtySecondsOfSilence(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 
 	idle := keepAliveIdle(t, stampProxyKeepAlive(conn).(*net.TCPConn))
-	if idle <= 0 || idle >= 30*time.Second {
-		t.Fatalf("keepalive idle = %s, want under 30s", idle)
+	if idle <= 0 || idle > 15*time.Second {
+		t.Fatalf("keepalive idle = %s, want at most 15s", idle)
 	}
 }
