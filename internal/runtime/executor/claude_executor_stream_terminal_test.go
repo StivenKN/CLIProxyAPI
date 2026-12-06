@@ -20,12 +20,16 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
+// captureClaudeUsagePlugin keeps only records for authID. Usage records are
+// delivered asynchronously through a global manager, so an earlier test's
+// record can still arrive after the next test registers its plugin.
 type captureClaudeUsagePlugin struct {
+	authID  string
 	records chan usage.Record
 }
 
 func (p *captureClaudeUsagePlugin) HandleUsage(_ context.Context, record usage.Record) {
-	if p == nil || record.Provider != "claude" {
+	if p == nil || record.Provider != "claude" || record.AuthID != p.authID {
 		return
 	}
 	select {
@@ -72,7 +76,7 @@ func TestClaudeExecutor_ExecuteStream_Translated_ClientDisconnectAfterTerminalEv
 	}()
 
 	pluginName := "test-claude-translated-disconnect"
-	plugin := &captureClaudeUsagePlugin{
+	plugin := &captureClaudeUsagePlugin{authID: pluginName,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -81,7 +85,7 @@ func TestClaudeExecutor_ExecuteStream_Translated_ClientDisconnectAfterTerminalEv
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ID: pluginName,
 		Attributes: map[string]string{
 			"api_key":  "key-123",
 			"base_url": server.URL,
@@ -168,7 +172,7 @@ func TestClaudeExecutor_ExecuteStream_Passthrough_ClientDisconnectAfterTerminalE
 	}()
 
 	pluginName := "test-claude-passthrough-disconnect"
-	plugin := &captureClaudeUsagePlugin{
+	plugin := &captureClaudeUsagePlugin{authID: pluginName,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -177,7 +181,7 @@ func TestClaudeExecutor_ExecuteStream_Passthrough_ClientDisconnectAfterTerminalE
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{
+	auth := &cliproxyauth.Auth{ID: pluginName,
 		Attributes: map[string]string{
 			"api_key":  "key-123",
 			"base_url": server.URL,
