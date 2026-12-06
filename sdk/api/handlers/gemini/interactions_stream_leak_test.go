@@ -66,6 +66,8 @@ func TestInteractionsStreamClientDisconnectDoesNotLeakAdapterGoroutine(t *testin
 	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
 	h := NewGeminiAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager))
 
+	// The leak needs the adapter to hold a chunk at the moment the client leaves,
+	// so it shows only with more than one CPU (31 of 200 runs on base with 4+).
 	const runs = 200
 	for i := 0; i < runs; i++ {
 		reqCtx, cancel := context.WithCancel(context.Background())
