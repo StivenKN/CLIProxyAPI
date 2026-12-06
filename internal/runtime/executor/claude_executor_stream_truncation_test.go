@@ -38,7 +38,7 @@ func TestClaudeExecutorStreamTruncationReportsError(t *testing.T) {
 	defer server.Close()
 
 	pluginName := "test-claude-passthrough-truncation"
-	plugin := &captureClaudeUsagePlugin{
+	plugin := &captureClaudeUsagePlugin{authID: pluginName,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -47,7 +47,7 @@ func TestClaudeExecutorStreamTruncationReportsError(t *testing.T) {
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ID: pluginName, Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -114,7 +114,7 @@ func TestClaudeExecutorTranslatedStreamTruncationReportsError(t *testing.T) {
 	defer server.Close()
 
 	pluginName := "test-claude-translated-truncation"
-	plugin := &captureClaudeUsagePlugin{
+	plugin := &captureClaudeUsagePlugin{authID: pluginName,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -123,7 +123,7 @@ func TestClaudeExecutorTranslatedStreamTruncationReportsError(t *testing.T) {
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ID: pluginName, Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -426,7 +426,7 @@ func TestClaudeExecutorStreamErrorEventDoesNotCommitContinuityAndMarksFailed(t *
 	defer server.Close()
 
 	pluginName := "test-claude-error-event-usage"
-	plugin := &captureClaudeUsagePlugin{
+	plugin := &captureClaudeUsagePlugin{authID: pluginName,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -435,7 +435,7 @@ func TestClaudeExecutorStreamErrorEventDoesNotCommitContinuityAndMarksFailed(t *
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
+	auth := &cliproxyauth.Auth{ID: pluginName, Attributes: map[string]string{
 		"api_key":  "key-123",
 		"base_url": server.URL,
 	}}
@@ -784,13 +784,16 @@ func TestClaudeExecutorMultiLineDataMessageStopAndErrorEvents(t *testing.T) {
 	}
 }
 
+// captureAnyProviderUsagePlugin keeps only records for authID; see
+// captureClaudeUsagePlugin for why.
 type captureAnyProviderUsagePlugin struct {
 	provider string
+	authID   string
 	records  chan usage.Record
 }
 
 func (p *captureAnyProviderUsagePlugin) HandleUsage(_ context.Context, record usage.Record) {
-	if p == nil || (p.provider != "" && record.Provider != p.provider) {
+	if p == nil || (p.provider != "" && record.Provider != p.provider) || record.AuthID != p.authID {
 		return
 	}
 	select {
@@ -808,14 +811,14 @@ func TestTranslatedClaudeStreamTruncationPreservesBufferedUsageOnFailure(t *test
 		defer server.Close()
 
 		pluginName := "test-gemini-claude-truncation-usage"
-		plugin := &captureAnyProviderUsagePlugin{provider: "gemini", records: make(chan usage.Record, 4)}
+		plugin := &captureAnyProviderUsagePlugin{authID: pluginName, provider: "gemini", records: make(chan usage.Record, 4)}
 		usage.RegisterNamedPlugin(pluginName, plugin)
 		t.Cleanup(func() {
 			usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
 		})
 
 		exec := NewGeminiExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ID: pluginName,
 			Provider: "gemini",
 			Attributes: map[string]string{
 				"api_key":  "test-gemini-key",
@@ -857,14 +860,14 @@ func TestTranslatedClaudeStreamTruncationPreservesBufferedUsageOnFailure(t *test
 		defer server.Close()
 
 		pluginName := "test-vertex-claude-truncation-usage"
-		plugin := &captureAnyProviderUsagePlugin{provider: "vertex", records: make(chan usage.Record, 4)}
+		plugin := &captureAnyProviderUsagePlugin{authID: pluginName, provider: "vertex", records: make(chan usage.Record, 4)}
 		usage.RegisterNamedPlugin(pluginName, plugin)
 		t.Cleanup(func() {
 			usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
 		})
 
 		exec := NewGeminiVertexExecutor(&config.Config{})
-		auth := &cliproxyauth.Auth{
+		auth := &cliproxyauth.Auth{ID: pluginName,
 			Provider: "vertex",
 			Attributes: map[string]string{
 				"api_key":  "test-vertex-key",
@@ -904,7 +907,8 @@ func TestTranslatedClaudeStreamTruncationPreservesBufferedUsageOnFailure(t *test
 		request := []byte(`{"model":"test","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"stream":true}`)
 
 		pluginName := "test-openai-compat-claude-truncation-usage"
-		plugin := &captureAnyProviderUsagePlugin{provider: exec.Identifier(), records: make(chan usage.Record, 4)}
+		auth.ID = pluginName
+		plugin := &captureAnyProviderUsagePlugin{authID: pluginName, provider: exec.Identifier(), records: make(chan usage.Record, 4)}
 		usage.RegisterNamedPlugin(pluginName, plugin)
 		t.Cleanup(func() {
 			usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
@@ -966,14 +970,14 @@ func TestClaudeExecutorStreamCancel499RecordsLastPacketUsage(t *testing.T) {
 			defer server.Close()
 
 			pluginName := "test-claude-cancel-499-" + mode.name
-			plugin := &captureClaudeUsagePlugin{records: make(chan usage.Record, 4)}
+			plugin := &captureClaudeUsagePlugin{authID: pluginName, records: make(chan usage.Record, 4)}
 			usage.RegisterNamedPlugin(pluginName, plugin)
 			t.Cleanup(func() {
 				usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
 			})
 
 			exec := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
+			auth := &cliproxyauth.Auth{ID: pluginName, Attributes: map[string]string{
 				"api_key":  "key-123",
 				"base_url": server.URL,
 			}}
