@@ -425,27 +425,19 @@ func convertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool, 
 								part := contentResults[k]
 								toolResultContentType := part.Get("type").String()
 								if toolResultContentType == "image" {
-									sourceResult := part.Get("source")
-									if sourceResult.Exists() {
-										data := sourceResult.Get("data").String()
-										if data == "" {
-											data = sourceResult.Get("base64").String()
-										}
-										if data != "" {
-											mediaType := sourceResult.Get("media_type").String()
-											if mediaType == "" {
-												mediaType = sourceResult.Get("mime_type").String()
-											}
-											if mediaType == "" {
-												mediaType = "application/octet-stream"
-											}
-											dataURL := fmt.Sprintf("data:%s;base64,%s", mediaType, data)
-
-											toolResultContent := []byte(`{"type":"input_image","image_url":""}`)
-											toolResultContent, _ = ojson.SetBytes(toolResultContent, "image_url", dataURL)
-											toolResultContentItems = append(toolResultContentItems, toolResultContent)
-											hasRichToolResultItems = true
-										}
+									if imagePart, ok := claudeImageInputPart(part.Get("source")); ok {
+										toolResultContentItems = append(toolResultContentItems, imagePart)
+										hasRichToolResultItems = true
+									}
+									if rewroteToolRefName {
+										rewrittenToolRefs = append(rewrittenToolRefs, []byte(part.Raw))
+									}
+								} else if toolResultContentType == "document" {
+									if dataURL, ok := claudeDocumentDataURL(part); ok {
+										toolResultContent := []byte(`{"type":"input_file","file_data":"","filename":"document.pdf"}`)
+										toolResultContent, _ = ojson.SetBytes(toolResultContent, "file_data", dataURL)
+										toolResultContentItems = append(toolResultContentItems, toolResultContent)
+										hasRichToolResultItems = true
 									}
 									if rewroteToolRefName {
 										rewrittenToolRefs = append(rewrittenToolRefs, []byte(part.Raw))
