@@ -48,7 +48,7 @@ type ReleaseAsset struct {
 func (c Client) FetchRegistry(ctx context.Context) (Registry, error) {
 	registryURL := strings.TrimSpace(c.RegistryURL)
 	if registryURL == "" {
-		registryURL = DefaultRegistryURL
+		return Registry{}, errors.New("plugin store registry URL is not configured")
 	}
 	data, errDownload := c.get(ctx, registryURL, "application/json", RequestKindRegistry, 0)
 	if errDownload != nil {
