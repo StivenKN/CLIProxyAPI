@@ -2,6 +2,7 @@ package cliproxy
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"time"
 
@@ -85,6 +86,12 @@ func shouldPrimeQuotaWindow(auth *coreauth.Auth, now, holdUntil time.Time) bool 
 	return coreauth.QuotaWindowIdle(auth, now)
 }
 
+// primeQuotaWindow sends the prime request pinned to auth. It carries its own
+// session ID per credential: the shared payload would otherwise hash to one
+// session for every credential, and session affinity would bind it to the first
+// credential primed and refuse the rest (rebind-on: never). It uses
+// X-Session-Id because the Claude and Codex executors do not forward it
+// upstream; Codex forwards Session-Id, which would leak the auth ID.
 func (s *Service) primeQuotaWindow(ctx context.Context, auth *coreauth.Auth) error {
 	prime := quotaPrimeRequests[strings.ToLower(auth.Provider)]
 	payload := []byte(prime.payload)
@@ -92,6 +99,7 @@ func (s *Service) primeQuotaWindow(ctx context.Context, auth *coreauth.Auth) err
 		Model:   prime.model,
 		Payload: payload,
 	}, cliproxyexecutor.Options{
+		Headers:         http.Header{"X-Session-Id": {"cliproxy-quota-prime:" + auth.ID}},
 		OriginalRequest: payload,
 		SourceFormat:    prime.format,
 		Metadata: map[string]any{
