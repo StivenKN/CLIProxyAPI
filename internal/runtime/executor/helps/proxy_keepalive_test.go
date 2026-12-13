@@ -43,7 +43,7 @@ func TestStampProxyKeepAliveProbesBeforeThirtySecondsOfSilence(t *testing.T) {
 
 // Claude streams go silent while the model thinks, and the hub's stream resets
 // landed on the first keepalive probe (30s, then 15s). The Claude Code dial must
-// not probe a silent stream for minutes.
+// not probe a silent stream for 2 minutes.
 func TestClaudeCodeDialProbesOnlyAfterMinutesOfSilence(t *testing.T) {
 	certificate := newResumptionTestCertificate(t)
 	roots := x509.NewCertPool()
@@ -74,7 +74,7 @@ func TestClaudeCodeDialProbesOnlyAfterMinutesOfSilence(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if idle := keepAliveIdle(t, dialed); idle < 5*time.Minute {
-		t.Fatalf("keepalive idle = %s, want at least 5m", idle)
+	if idle := keepAliveIdle(t, dialed); idle < 2*time.Minute {
+		t.Fatalf("keepalive idle = %s, want at least 2m", idle)
 	}
 }
