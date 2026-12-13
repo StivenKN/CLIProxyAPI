@@ -400,6 +400,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			var upstreamMessageID string
 			var upstreamStreamErr error
 			upstreamCompleted := false
+			payloadSent := false
 			flushEvent := func() bool {
 				if event.Len() == 0 {
 					return true
@@ -410,6 +411,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				event.Reset()
 				select {
 				case out <- cliproxyexecutor.StreamChunk{Payload: cloned}:
+					payloadSent = true
 					return true
 				case <-ctx.Done():
 					return false
@@ -453,6 +455,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 				if errScan == nil && ctx.Err() == nil {
 					errScan = statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before message_stop", streamTruncated: true}
 				}
+				errScan = claudeStreamFailure(errScan, payloadSent)
 				if errScan != nil {
 					errScan = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errScan)
 					helps.RecordAPIResponseError(ctx, e.cfg, errScan)
@@ -480,6 +483,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		var upstreamStreamErr error
 		var eventBuf bytes.Buffer
 		upstreamCompleted := false
+		payloadSent := false
 		for scanner.Scan() {
 			line := scanner.Bytes()
 			eventBuf.Write(line)
@@ -518,6 +522,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			for i := range chunks {
 				select {
 				case out <- cliproxyexecutor.StreamChunk{Payload: chunks[i]}:
+					payloadSent = true
 				case <-ctx.Done():
 					if eventBuf.Len() > 0 {
 						observeClaudeSSEEvent(eventBuf.Bytes(), &upstreamMessageID, &upstreamCompleted, &upstreamStreamErr)
@@ -556,6 +561,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			if errScan == nil && ctx.Err() == nil {
 				errScan = statusErr{code: http.StatusBadGateway, msg: "upstream stream closed before message_stop", streamTruncated: true}
 			}
+			errScan = claudeStreamFailure(errScan, payloadSent)
 			if errScan != nil {
 				errScan = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, errScan)
 				helps.RecordAPIResponseError(ctx, e.cfg, errScan)
@@ -611,7 +617,7 @@ func validateClaudeStreamingResponse(data []byte) error {
 			if message == "" {
 				message = "unknown upstream error"
 			}
-			return claudeStreamErrorEventErr(root, "claude executor: upstream returned error event: "+message)
+			return statusErr{code: http.StatusBadGateway, msg: "claude executor: upstream returned error event: " + message}
 		case "message_start":
 			message := root.Get("message")
 			if strings.TrimSpace(message.Get("id").String()) == "" || strings.TrimSpace(message.Get("model").String()) == "" {

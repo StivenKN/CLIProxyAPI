@@ -101,3 +101,79 @@ func TestClaudeStreamFailureCooldownByCause(t *testing.T) {
 		})
 	}
 }
+
+// Before any payload reaches the client, an Anthropic overload must stay
+// retryable: the second credential serves the request.
+func TestClaudeOverloadBeforeClientPayloadFailsOver(t *testing.T) {
+	const overloadedFirst = "event: error\n" + `data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n"
+	const okStream = "event: message_start\n" +
+		`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-opus-5","stop_reason":null,"usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n" +
+		"event: content_block_start\n" + `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n" +
+		"event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}` + "\n\n" +
+		"event: content_block_stop\n" + `data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		"event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}` + "\n\n" +
+		"event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n"
+	cases := []struct {
+		name   string
+		stream bool
+		source sdktranslator.Format
+	}{
+		{name: "non-stream OpenAI chat", source: sdktranslator.FormatOpenAI},
+		{name: "Responses stream, overload as first event", stream: true, source: sdktranslator.FormatOpenAIResponse},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if hits.Add(1) == 1 {
+					_, _ = fmt.Fprint(w, overloadedFirst)
+					return
+				}
+				_, _ = fmt.Fprint(w, okStream)
+			}))
+			defer server.Close()
+
+			manager := cliproxyauth.NewManager(nil, nil, nil)
+			manager.SetRetryConfig(0, 0, 0)
+			manager.RegisterExecutor(NewClaudeExecutor(&config.Config{}))
+			for range 2 {
+				auth := &cliproxyauth.Auth{
+					ID:         uuid.NewString(),
+					Provider:   "claude",
+					Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL},
+				}
+				registry.GetGlobalRegistry().RegisterClient(auth.ID, "claude", []*registry.ModelInfo{{ID: "claude-opus-5"}})
+				authID := auth.ID
+				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(authID) })
+				if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
+					t.Fatalf("register auth: %v", errRegister)
+				}
+			}
+
+			payload := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"hi"}]}`)
+			if tc.source == sdktranslator.FormatOpenAIResponse {
+				payload = []byte(`{"model":"claude-opus-5","input":"hi","stream":true}`)
+			}
+			req := cliproxyexecutor.Request{Model: "claude-opus-5", Payload: payload}
+			opts := cliproxyexecutor.Options{Stream: tc.stream, SourceFormat: tc.source, ResponseFormat: tc.source, OriginalRequest: payload}
+			var errRequest error
+			if tc.stream {
+				res, errExec := manager.ExecuteStream(context.Background(), []string{"claude"}, req, opts)
+				errRequest = errExec
+				if errExec == nil {
+					for chunk := range res.Chunks {
+						if chunk.Err != nil {
+							errRequest = chunk.Err
+						}
+					}
+				}
+			} else {
+				_, errRequest = manager.Execute(context.Background(), []string{"claude"}, req, opts)
+			}
+			if errRequest != nil || hits.Load() != 2 {
+				t.Fatalf("err=%v hits=%d, want the second credential to serve the request", errRequest, hits.Load())
+			}
+		})
+	}
+}

@@ -171,15 +171,27 @@ func observeClaudeSSEEvent(rawEvent []byte, messageID *string, completed *bool, 
 
 // claudeStreamErrorEventErr classifies an Anthropic in-stream error event. An
 // overloaded_error or api_error is an Anthropic-side failure of an accepted
-// stream, not a problem with the credential, so it is marked stream-truncated:
-// the credential is not cooled and the generation is not replayed. Other error
-// types keep the plain 502.
+// stream, not a problem with the credential, so it is marked stream-truncated
+// (no cooldown, no replay) once claudeStreamFailure confirms the client already
+// got part of the stream. Other error types keep the plain 502.
 func claudeStreamErrorEventErr(root ojson.Result, msg string) statusErr {
 	switch root.Get("error.type").String() {
 	case "overloaded_error", "api_error":
 		return statusErr{code: http.StatusBadGateway, msg: msg, streamTruncated: true}
 	}
 	return statusErr{code: http.StatusBadGateway, msg: msg}
+}
+
+// claudeStreamFailure keeps an error's stream-truncated mark only after a
+// payload chunk reached the client. Before that, the conductor can still
+// safely retry the request on another credential, so the plain 502 is kept.
+func claudeStreamFailure(err error, payloadSent bool) error {
+	se, ok := err.(statusErr)
+	if !ok || payloadSent || !se.streamTruncated {
+		return err
+	}
+	se.streamTruncated = false
+	return se
 }
 
 func claudeMessageIDFromSSE(data []byte) string {
