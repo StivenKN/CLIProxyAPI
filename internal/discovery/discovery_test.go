@@ -428,6 +428,9 @@ func TestFilterInterfaces_RealMachine(t *testing.T) {
 }
 
 func TestAdvertiser_IdempotenceAndShutdown(t *testing.T) {
+	if os.Getenv("CPA_LIVE_TEST") != "true" {
+		t.Skip("advertises over real multicast on the LAN; set CPA_LIVE_TEST=true to run")
+	}
 	adv := NewZeroconfAdvertiser()
 
 	// Stopping an unstarted advertiser should be safe
@@ -481,6 +484,9 @@ func mustBuildTXTRecords(t *testing.T, opts TXTOptions) []string {
 }
 
 func TestAdvertiserAndBrowser_Integration(t *testing.T) {
+	if os.Getenv("CPA_LIVE_TEST") != "true" {
+		t.Skip("advertises over real multicast on the LAN; set CPA_LIVE_TEST=true to run")
+	}
 	ifaces, _ := FilterInterfaces(nil, nil)
 	spec := ServiceSpec{
 		InstanceName: "CPA-LiveTest-42",
