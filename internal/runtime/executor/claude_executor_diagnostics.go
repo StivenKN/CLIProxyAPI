@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"net/http"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
@@ -160,12 +161,25 @@ func observeClaudeSSEEvent(rawEvent []byte, messageID *string, completed *bool, 
 	}
 	observeClaudeStreamJSONPayload(joined, true, messageID, completed)
 	if streamErr != nil && *streamErr == nil {
-		if util.ParseGJSONBytesNoCopy(joined).Get("type").String() == "error" {
-			*streamErr = statusErr{code: 502, msg: string(joined)}
+		if root := util.ParseGJSONBytesNoCopy(joined); root.Get("type").String() == "error" {
+			*streamErr = claudeStreamErrorEventErr(root, string(joined))
 		} else if refusalMsg, blocked := clienterror.ClaudePolicyRefusalMessage(joined); blocked {
 			*streamErr = statusErr{code: 400, msg: refusalMsg}
 		}
 	}
+}
+
+// claudeStreamErrorEventErr classifies an Anthropic in-stream error event. An
+// overloaded_error or api_error is an Anthropic-side failure of an accepted
+// stream, not a problem with the credential, so it is marked stream-truncated:
+// the credential is not cooled and the generation is not replayed. Other error
+// types keep the plain 502.
+func claudeStreamErrorEventErr(root ojson.Result, msg string) statusErr {
+	switch root.Get("error.type").String() {
+	case "overloaded_error", "api_error":
+		return statusErr{code: http.StatusBadGateway, msg: msg, streamTruncated: true}
+	}
+	return statusErr{code: http.StatusBadGateway, msg: msg}
 }
 
 func claudeMessageIDFromSSE(data []byte) string {
