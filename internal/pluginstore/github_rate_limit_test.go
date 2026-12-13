@@ -173,7 +173,7 @@ func TestGitHubCooldownSharedAcrossClientsRepositoriesAndAssets(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("calls=%d, want 1", calls)
 	}
-	if _, errRaw := second.get(ctx, DefaultRegistryURL, "application/json", RequestKindRegistry, 0); errRaw != nil {
+	if _, errRaw := second.get(ctx, "https://raw.githubusercontent.com/owner/store/main/registry.json", "application/json", RequestKindRegistry, 0); errRaw != nil {
 		t.Fatalf("API cooldown blocked raw registry: %v", errRaw)
 	}
 	now = now.Add(time.Minute)
@@ -308,7 +308,7 @@ func TestGitHubSuccessfulFinalRequestReturnsRelease(t *testing.T) {
 func TestNonGitHubRateLimitDoesNotCoolGitHub(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	client := Client{RateLimiter: &GitHubRateLimiter{}, HTTPClient: pluginIdentityDoerFunc(func(req *http.Request) (*http.Response, error) {
+	client := Client{RegistryURL: "https://raw.githubusercontent.com/owner/store/main/registry.json", RateLimiter: &GitHubRateLimiter{}, HTTPClient: pluginIdentityDoerFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if req.URL.Host != "api.github.com" {
 			return &http.Response{StatusCode: 429, Header: githubTestHeaders(map[string]string{"Retry-After": "3600"}), Body: io.NopCloser(strings.NewReader("limited"))}, nil
