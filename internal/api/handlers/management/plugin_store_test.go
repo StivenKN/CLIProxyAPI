@@ -97,7 +97,7 @@ func TestPluginStoreDirectManifestPinsRequestedVersionArtifacts(t *testing.T) {
 		}},
 	}
 
-	manifest, errManifest := pluginStoreDirectManifest(pluginstore.DefaultSource(), plugin, "0.9.0")
+	manifest, errManifest := pluginStoreDirectManifest(pluginstore.Source{ID: primarySourceID, Name: "primary.example", URL: primaryRegistryURL}, plugin, "0.9.0")
 	if errManifest != nil {
 		t.Fatalf("pluginStoreDirectManifest() error = %v", errManifest)
 	}
@@ -509,6 +509,12 @@ func TestListPluginStoreFallsBackToRegistryVersion(t *testing.T) {
 	}
 }
 
+// primaryRegistryURL stands in for a first configured registry next to a
+// third-party one in the multi-source tests.
+const primaryRegistryURL = "https://primary.example/registry.json"
+
+var primarySourceID = pluginstore.SourceID(primaryRegistryURL)
+
 func TestListPluginStoreIncludesThirdPartySources(t *testing.T) {
 	t.Parallel()
 
@@ -517,12 +523,12 @@ func TestListPluginStoreIncludesThirdPartySources(t *testing.T) {
 			Plugins: config.PluginsConfig{
 				Enabled:      true,
 				Dir:          t.TempDir(),
-				StoreSources: []string{"https://community.example/registry.json"},
+				StoreSources: []string{primaryRegistryURL, "https://community.example/registry.json"},
 			},
 		},
 		configFilePath: writeTestConfigFile(t),
 		pluginStoreHTTPClient: fakePluginStoreHTTPClient{
-			pluginstore.DefaultRegistryURL: registryJSON(t),
+			primaryRegistryURL: registryJSON(t),
 			"https://community.example/registry.json": []byte(`{
 				"schema_version": 1,
 				"plugins": [{
@@ -560,8 +566,8 @@ func TestListPluginStoreIncludesThirdPartySources(t *testing.T) {
 	for _, entry := range body.Plugins {
 		byID[entry.ID] = entry
 	}
-	if byID["sample-provider"].SourceID != pluginstore.DefaultSourceID {
-		t.Fatalf("official source id = %q, want %q", byID["sample-provider"].SourceID, pluginstore.DefaultSourceID)
+	if byID["sample-provider"].SourceID != primarySourceID {
+		t.Fatalf("official source id = %q, want %q", byID["sample-provider"].SourceID, primarySourceID)
 	}
 	third := byID["third-provider"]
 	communitySourceID := pluginstore.SourceID("https://community.example/registry.json")
@@ -589,16 +595,16 @@ func TestListPluginStoreMatchesInstalledStatusToManifestSource(t *testing.T) {
 			Plugins: config.PluginsConfig{
 				Enabled:      true,
 				Dir:          pluginsDir,
-				StoreSources: []string{communityURL},
+				StoreSources: []string{primaryRegistryURL, communityURL},
 				Configs: map[string]config.PluginInstanceConfig{
-					"sample-provider": pluginConfigWithStoreSource(t, pluginstore.DefaultSourceID, pluginstore.DefaultRegistryURL),
+					"sample-provider": pluginConfigWithStoreSource(t, primarySourceID, primaryRegistryURL),
 				},
 			},
 		},
 		configFilePath: writeTestConfigFile(t),
 		pluginStoreHTTPClient: &countingPluginStoreHTTPClient{responses: fakePluginStoreHTTPClient{
-			pluginstore.DefaultRegistryURL: registryJSON(t),
-			communityURL:                   thirdPartySampleRegistryJSON(t),
+			primaryRegistryURL: registryJSON(t),
+			communityURL:       thirdPartySampleRegistryJSON(t),
 		}},
 	}
 
@@ -636,13 +642,13 @@ func TestListPluginStoreMatchesInstalledStatusToManifestSource(t *testing.T) {
 			UpdateAvailable     bool
 		}{entry.InstalledSourceID, entry.InstallSourceStatus, entry.UpdateAvailable}
 	}
-	official := entries[pluginstore.DefaultSourceID]
-	if official.InstalledSourceID != pluginstore.DefaultSourceID || official.InstallSourceStatus != "matched" || !official.UpdateAvailable {
+	official := entries[primarySourceID]
+	if official.InstalledSourceID != primarySourceID || official.InstallSourceStatus != "matched" || !official.UpdateAvailable {
 		t.Fatalf("official entry = %#v, want matched update", official)
 	}
 	communitySourceID := pluginstore.SourceID(communityURL)
 	community := entries[communitySourceID]
-	if community.InstalledSourceID != pluginstore.DefaultSourceID || community.InstallSourceStatus != "different" || community.UpdateAvailable {
+	if community.InstalledSourceID != primarySourceID || community.InstallSourceStatus != "different" || community.UpdateAvailable {
 		t.Fatalf("community entry = %#v, want different source without update", community)
 	}
 	httpClient := h.pluginStoreHTTPClient.(*countingPluginStoreHTTPClient)
@@ -663,16 +669,16 @@ func TestInstallPluginFromStoreRejectsImplicitSourceSwitch(t *testing.T) {
 			Plugins: config.PluginsConfig{
 				Enabled:      true,
 				Dir:          writeManagementPluginFile(t, "sample-provider"),
-				StoreSources: []string{communityURL},
+				StoreSources: []string{primaryRegistryURL, communityURL},
 				Configs: map[string]config.PluginInstanceConfig{
-					"sample-provider": pluginConfigWithStoreSource(t, pluginstore.DefaultSourceID, pluginstore.DefaultRegistryURL),
+					"sample-provider": pluginConfigWithStoreSource(t, primarySourceID, primaryRegistryURL),
 				},
 			},
 		},
 		configFilePath: writeTestConfigFile(t),
 		pluginStoreHTTPClient: fakePluginStoreHTTPClient{
-			pluginstore.DefaultRegistryURL: registryJSON(t),
-			communityURL:                   thirdPartySampleRegistryJSON(t),
+			primaryRegistryURL: registryJSON(t),
+			communityURL:       thirdPartySampleRegistryJSON(t),
 		},
 	}
 
@@ -686,7 +692,7 @@ func TestInstallPluginFromStoreRejectsImplicitSourceSwitch(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusConflict, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "plugin_store_source_conflict") || !strings.Contains(rec.Body.String(), pluginstore.DefaultSourceID) {
+	if !strings.Contains(rec.Body.String(), "plugin_store_source_conflict") || !strings.Contains(rec.Body.String(), primarySourceID) {
 		t.Fatalf("body = %s, want source conflict with installed source", rec.Body.String())
 	}
 }
@@ -1142,12 +1148,12 @@ func TestInstallPluginFromStoreUsesRequestedThirdPartySource(t *testing.T) {
 			Plugins: config.PluginsConfig{
 				Enabled:      false,
 				Dir:          pluginsDir,
-				StoreSources: []string{"https://community.example/registry.json"},
+				StoreSources: []string{primaryRegistryURL, "https://community.example/registry.json"},
 			},
 		},
 		configFilePath: writeTestConfigFile(t),
 		pluginStoreHTTPClient: fakePluginStoreHTTPClient{
-			pluginstore.DefaultRegistryURL:            registryJSON(t),
+			primaryRegistryURL:                        registryJSON(t),
 			"https://community.example/registry.json": thirdPartySampleRegistryJSON(t),
 			"https://api.github.com/repos/community/cliproxy-sample-provider-plugin/releases/latest": []byte(`{
 				"tag_name": "v0.3.0",
@@ -1207,12 +1213,12 @@ func TestInstallPluginFromStoreRequiresSourceForDuplicateIDs(t *testing.T) {
 			Plugins: config.PluginsConfig{
 				Enabled:      false,
 				Dir:          t.TempDir(),
-				StoreSources: []string{"https://community.example/registry.json"},
+				StoreSources: []string{primaryRegistryURL, "https://community.example/registry.json"},
 			},
 		},
 		configFilePath: writeTestConfigFile(t),
 		pluginStoreHTTPClient: fakePluginStoreHTTPClient{
-			pluginstore.DefaultRegistryURL:            registryJSON(t),
+			primaryRegistryURL:                        registryJSON(t),
 			"https://community.example/registry.json": thirdPartySampleRegistryJSON(t),
 		},
 	}
