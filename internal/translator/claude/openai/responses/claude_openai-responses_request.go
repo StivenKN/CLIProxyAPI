@@ -467,6 +467,12 @@ func convertOpenAIResponsesRequestToClaude(ctx context.Context, modelName string
 							if role == "" {
 								role = "user"
 							}
+						} else if fileURL := part.Get("file_url").String(); fileURL != "" {
+							contentPart := common.AttachCacheControl(claudeURLDocumentPart(fileURL), part)
+							partsJSON = append(partsJSON, contentPart)
+							if role == "" {
+								role = "user"
+							}
 						} else if droppedPartType == "" {
 							droppedPartType = ptype
 						}
@@ -1613,6 +1619,9 @@ func convertResponsesContentPartToClaude(part ojson.Result) []byte {
 	case "input_file":
 		fileData := part.Get("file_data").String()
 		if fileData == "" {
+			if fileURL := part.Get("file_url").String(); fileURL != "" {
+				return claudeURLDocumentPart(fileURL)
+			}
 			return nil
 		}
 		mediaType := "application/octet-stream"
@@ -1633,6 +1642,14 @@ func convertResponsesContentPartToClaude(part ojson.Result) []byte {
 		return cpDoc.Bytes()
 	}
 	return nil
+}
+
+// claudeURLDocumentPart builds a Claude document block that references a file
+// by URL, for Responses input_file parts that carry file_url instead of file_data.
+func claudeURLDocumentPart(fileURL string) []byte {
+	doc := ojson.NewDoc([]byte(`{"type":"document","source":{"type":"url","url":""}}`))
+	_ = doc.Set("source.url", fileURL)
+	return doc.Bytes()
 }
 
 func convertResponsesToolDescriptorToClaude(descriptor responsesToolDescriptor, claudeName string) ([]byte, bool) {

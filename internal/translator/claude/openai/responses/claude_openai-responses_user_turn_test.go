@@ -3,6 +3,7 @@ package responses
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
@@ -73,11 +74,6 @@ func TestConvertOpenAIResponsesRequestToClaude_RefusesAnyEmptiedUserTurn(t *test
 			input:    responsesPayload("", responsesUserTurn(responsesFileIDPart), responsesAssistantHi, responsesUserNext),
 			wantType: "input_file",
 		},
-		{
-			name:     "file url carries no bytes",
-			input:    responsesPayload("", responsesUserTurn(`{"type":"input_file","file_url":"https://example.test/a.pdf"}`)),
-			wantType: "input_file",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,5 +136,50 @@ func TestConvertOpenAIResponsesRequestToClaude_ExportedWrappersKeepAJSONBody(t *
 	}
 	if errPlain == nil || errCompat == nil {
 		t.Fatalf("plain err = %v, compat err = %v", errPlain, errCompat)
+	}
+}
+
+func TestConvertOpenAIResponsesRequestToClaude_FileURLBecomesURLDocument(t *testing.T) {
+	const fileURL = `{"type":"input_file","file_url":"https://example.test/a.pdf"}`
+	for name, parts := range map[string][]string{
+		"file url only":        {fileURL},
+		"file url beside text": {responsesTextPart, fileURL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := ConvertOpenAIResponsesRequestToClaudeWithCompat("claude-sonnet-4", responsesPayload("", responsesUserTurn(parts...)), false)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			content := ojson.GetBytesNoCopy(body, "messages.0.content")
+			last := content.Get(strconv.Itoa(len(content.Array()) - 1))
+			if last.Get("type").String() != "document" || last.Get("source.type").String() != "url" || last.Get("source.url").String() != "https://example.test/a.pdf" {
+				t.Fatalf("document part missing: %s", body)
+			}
+		})
+	}
+}
+
+func TestConvertOpenAIResponsesRequestToClaude_ToolOutputFileURLBecomesURLDocument(t *testing.T) {
+	input := []byte(`{"model":"claude-sonnet-4","input":[` +
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"read it"}]},` +
+		`{"type":"function_call","call_id":"call_1","name":"fetch","arguments":"{}"},` +
+		`{"type":"function_call_output","call_id":"call_1","output":[{"type":"input_file","file_url":"https://example.test/a.pdf"}]}]}`)
+	body, err := ConvertOpenAIResponsesRequestToClaudeWithCompat("claude-sonnet-4", input, false)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	var toolResult ojson.Result
+	ojson.GetBytesNoCopy(body, "messages").ForEach(func(_, message ojson.Result) bool {
+		message.Get("content").ForEach(func(_, part ojson.Result) bool {
+			if part.Get("type").String() == "tool_result" {
+				toolResult = part
+			}
+			return true
+		})
+		return true
+	})
+	doc := toolResult.Get("content.0")
+	if doc.Get("type").String() != "document" || doc.Get("source.type").String() != "url" || doc.Get("source.url").String() != "https://example.test/a.pdf" {
+		t.Fatalf("tool_result content = %s; body = %s", toolResult.Get("content").Raw, body)
 	}
 }
