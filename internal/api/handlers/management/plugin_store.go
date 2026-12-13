@@ -548,9 +548,11 @@ func (h *Handler) pluginStoreSnapshot() (bool, string, string, []string, []plugi
 
 func (h *Handler) pluginStoreSources(sourceConfigs []string) ([]pluginstore.Source, error) {
 	if h != nil && strings.TrimSpace(h.pluginStoreRegistryURL) != "" {
-		source := pluginstore.DefaultSource()
-		source.URL = strings.TrimSpace(h.pluginStoreRegistryURL)
-		return []pluginstore.Source{source}, nil
+		return []pluginstore.Source{{
+			ID:   pluginstore.DefaultSourceID,
+			Name: pluginstore.DefaultSourceName,
+			URL:  strings.TrimSpace(h.pluginStoreRegistryURL),
+		}}, nil
 	}
 	return pluginstore.NormalizeSources(sourceConfigs)
 }
@@ -562,9 +564,6 @@ func (h *Handler) newPluginStoreClient(proxyURL string, registryURL string, stor
 	if h != nil {
 		httpClient = h.pluginStoreHTTPClient
 		limiter = h.pluginStoreRateLimiter
-	}
-	if registryURL == "" {
-		registryURL = pluginstore.DefaultRegistryURL
 	}
 	if httpClient != nil {
 		return pluginstore.Client{HTTPClient: httpClient, NetworkScope: strings.TrimSpace(proxyURL), RateLimiter: limiter, RegistryURL: registryURL, Auth: storeAuth}

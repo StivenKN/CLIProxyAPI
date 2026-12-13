@@ -36,6 +36,28 @@ func listPluginStoreForTest(t *testing.T, h *Handler) pluginStoreListResponse {
 	return body
 }
 
+// testRegistryURL is the registry the handler-level override points these tests at.
+const testRegistryURL = "https://registry.example/registry.json"
+
+func TestListPluginStoreWithoutConfiguredRegistryFetchesNothing(t *testing.T) {
+	t.Parallel()
+
+	httpClient := &countingPluginStoreHTTPClient{responses: fakePluginStoreHTTPClient{}}
+	h := &Handler{
+		cfg:                   &config.Config{Plugins: config.PluginsConfig{Dir: t.TempDir()}},
+		pluginStoreHTTPClient: httpClient,
+	}
+	body := listPluginStoreForTest(t, h)
+	if len(body.Plugins) != 0 {
+		t.Fatalf("plugins = %#v, want none without a configured registry", body.Plugins)
+	}
+	httpClient.mu.Lock()
+	defer httpClient.mu.Unlock()
+	if len(httpClient.counts) != 0 {
+		t.Fatalf("requests = %v, want none without a configured registry", httpClient.counts)
+	}
+}
+
 func TestListPluginStoreSkipsUninstalledReleases(t *testing.T) {
 	t.Parallel()
 
@@ -55,9 +77,10 @@ func TestListPluginStoreSkipsUninstalledReleases(t *testing.T) {
 		t.Fatal(errMarshal)
 	}
 	httpClient := &countingPluginStoreHTTPClient{responses: fakePluginStoreHTTPClient{
-		pluginstore.DefaultRegistryURL: data,
+		testRegistryURL: data,
 	}}
 	h := &Handler{
+		pluginStoreRegistryURL: testRegistryURL,
 		cfg: &config.Config{Plugins: config.PluginsConfig{
 			Dir: t.TempDir(),
 			// Configuration alone does not mean the plugin is installed.
@@ -78,7 +101,7 @@ func TestListPluginStoreSkipsUninstalledReleases(t *testing.T) {
 	}
 	httpClient.mu.Lock()
 	defer httpClient.mu.Unlock()
-	if len(httpClient.counts) != 1 || httpClient.counts[pluginstore.DefaultRegistryURL] != 2 {
+	if len(httpClient.counts) != 1 || httpClient.counts[testRegistryURL] != 2 {
 		t.Fatalf("requests = %v, want registry requests only", httpClient.counts)
 	}
 }
@@ -87,11 +110,12 @@ func TestListPluginStoreSkipsInstalledDirectRelease(t *testing.T) {
 	t.Parallel()
 
 	httpClient := &countingPluginStoreHTTPClient{responses: fakePluginStoreHTTPClient{
-		pluginstore.DefaultRegistryURL: directRegistryJSON("https://downloads.example/plugin.zip", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+		testRegistryURL: directRegistryJSON("https://downloads.example/plugin.zip", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
 	}}
 	h := &Handler{
-		cfg:                   &config.Config{Plugins: config.PluginsConfig{Dir: writeManagementPluginFile(t, "sample-provider")}},
-		pluginStoreHTTPClient: httpClient,
+		pluginStoreRegistryURL: testRegistryURL,
+		cfg:                    &config.Config{Plugins: config.PluginsConfig{Dir: writeManagementPluginFile(t, "sample-provider")}},
+		pluginStoreHTTPClient:  httpClient,
 	}
 	body := listPluginStoreForTest(t, h)
 	if len(body.Plugins) != 1 || !body.Plugins[0].Installed || body.Plugins[0].Version != "0.4.0" {
@@ -376,11 +400,12 @@ func TestPluginStoreListingCooldownAlsoBlocksInstallation(t *testing.T) {
 	t.Parallel()
 	var apiCalls atomic.Int32
 	h := &Handler{
+		pluginStoreRegistryURL: testRegistryURL,
 		cfg:                    &config.Config{Plugins: config.PluginsConfig{Dir: writeManagementPluginFile(t, "sample-provider")}},
 		pluginStoreRateLimiter: &pluginstore.GitHubRateLimiter{},
 		pluginStoreHTTPClient: pluginReleaseDoerFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.Host != "api.github.com" {
-				return fakePluginStoreHTTPClient{pluginstore.DefaultRegistryURL: registryJSON(t)}.Do(req)
+				return fakePluginStoreHTTPClient{testRegistryURL: registryJSON(t)}.Do(req)
 			}
 			apiCalls.Add(1)
 			headers := make(http.Header)
@@ -453,8 +478,9 @@ func TestPluginStoreTagInstallationStopsOnRateLimitError(t *testing.T) {
 
 func TestListPluginStoreUsesCachedUninstalledVersionWithoutRefresh(t *testing.T) {
 	t.Parallel()
-	httpClient := &countingPluginStoreHTTPClient{responses: fakePluginStoreHTTPClient{pluginstore.DefaultRegistryURL: registryJSON(t)}}
-	h := &Handler{cfg: &config.Config{Plugins: config.PluginsConfig{Dir: t.TempDir()}}, pluginStoreHTTPClient: httpClient}
+	httpClient := &countingPluginStoreHTTPClient{responses: fakePluginStoreHTTPClient{testRegistryURL: registryJSON(t)}}
+	h := &Handler{
+		pluginStoreRegistryURL: testRegistryURL, cfg: &config.Config{Plugins: config.PluginsConfig{Dir: t.TempDir()}}, pluginStoreHTTPClient: httpClient}
 	plugin := pluginstore.Plugin{Repository: "https://github.com/author-name/cliproxy-sample-provider-plugin"}
 	key := pluginReleaseKey(h.newPluginStoreClient("", "", nil), plugin)
 	h.pluginReleases.entries = map[string]pluginReleaseCacheEntry{key: {version: "2.0.0"}}
@@ -486,13 +512,14 @@ func TestListPluginStoreRefreshBypassesCacheWithFloor(t *testing.T) {
 	releaseTag := "v0.1.0"
 	var releaseCalls int
 	h := &Handler{
+		pluginStoreRegistryURL: testRegistryURL,
 		cfg: &config.Config{Plugins: config.PluginsConfig{
 			Dir: writeManagementPluginFile(t, "sample-provider-v0.1.0"),
 		}},
 		pluginReleases: pluginReleaseCache{nowFunc: func() time.Time { return now }},
 		pluginStoreHTTPClient: pluginReleaseDoerFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.Host != "api.github.com" {
-				return fakePluginStoreHTTPClient{pluginstore.DefaultRegistryURL: registryJSON(t)}.Do(req)
+				return fakePluginStoreHTTPClient{testRegistryURL: registryJSON(t)}.Do(req)
 			}
 			releaseCalls++
 			return pluginReleaseResponse(releaseTag), nil
@@ -554,6 +581,7 @@ func TestListPluginStoreRefreshPreservesRateLimiterAndSkipsUninstalled(t *testin
 	var releaseCalls int
 	rateLimited := false
 	h := &Handler{
+		pluginStoreRegistryURL: testRegistryURL,
 		cfg: &config.Config{Plugins: config.PluginsConfig{
 			Dir: writeManagementPluginFile(t, "installed-plugin-v0.1.0"),
 		}},
@@ -561,7 +589,7 @@ func TestListPluginStoreRefreshPreservesRateLimiterAndSkipsUninstalled(t *testin
 		pluginStoreRateLimiter: &pluginstore.GitHubRateLimiter{},
 		pluginStoreHTTPClient: pluginReleaseDoerFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.Host != "api.github.com" {
-				return fakePluginStoreHTTPClient{pluginstore.DefaultRegistryURL: registryBytes}.Do(req)
+				return fakePluginStoreHTTPClient{testRegistryURL: registryBytes}.Do(req)
 			}
 			releaseCalls++
 			if !rateLimited {
