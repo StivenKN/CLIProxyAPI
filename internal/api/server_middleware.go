@@ -424,12 +424,24 @@ func isExampleAPIKeySafeModeProxyPath(path string) bool {
 }
 
 // corsMiddleware returns a Gin middleware handler that adds CORS headers
-// to every response, allowing cross-origin requests.
+// to every response, allowing cross-origin requests, except on management
+// routes. The management panel is served from this origin, and without CORS
+// a page on another site cannot send management keys, so it cannot read the
+// API or trip the failed-key ban that would lock the owner out.
 //
 // Returns:
 //   - gin.HandlerFunc: The CORS middleware handler
 func corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if isManagementAPIPath(c.Request.URL.Path) {
+			if c.Request.Method == http.MethodOptions {
+				closeUnconsumedRequestOnAbort(c)
+				c.AbortWithStatus(http.StatusNoContent)
+				return
+			}
+			c.Next()
+			return
+		}
 		c.Header("Access-Control-Allow-Origin", "*")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", corsAllowHeadersValue(c.Request))
@@ -443,6 +455,16 @@ func corsMiddleware() gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// isManagementAPIPath reports whether path is under a management API prefix.
+func isManagementAPIPath(path string) bool {
+	for _, prefix := range []string{"/v0/management", "/v8/management"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // corsAllowHeadersValue builds the Access-Control-Allow-Headers value for a
