@@ -1320,7 +1320,7 @@ observability:
 plugins:
   enabled: false
   dir: "plugins"
-  # Additional plugin store registries. The built-in official registry is always included.
+  # Plugin store registries. There is no built-in registry: the store lists nothing until one is added here.
   # store-sources:
   #   - "https://example.com/cliproxy-plugins/registry.json"
   # Optional plugin store auth rules. Secrets are read from environment variables.
