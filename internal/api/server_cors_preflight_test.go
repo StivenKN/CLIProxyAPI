@@ -113,3 +113,39 @@ func TestCORSPreflightEchoesRequestedAllowHeaders(t *testing.T) {
 		}
 	}
 }
+
+// TestCORSOmittedOnManagementRoutes verifies that management routes send no
+// CORS headers, so a page on another origin can neither read the management
+// API nor send management keys to it (and trip the failed-key ban).
+func TestCORSOmittedOnManagementRoutes(t *testing.T) {
+	server := newTestServer(t)
+
+	for _, path := range []string{"/v0/management/config", "/v8/management/config"} {
+		for _, method := range []string{http.MethodOptions, http.MethodGet} {
+			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set("Origin", "https://evil.example")
+			if method == http.MethodOptions {
+				req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+				req.Header.Set("Access-Control-Request-Headers", "authorization")
+			}
+			recorder := httptest.NewRecorder()
+			server.engine.ServeHTTP(recorder, req)
+
+			if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Errorf("%s %s: Access-Control-Allow-Origin = %q, want none", method, path, got)
+			}
+			if got := recorder.Header().Get("Access-Control-Allow-Headers"); got != "" {
+				t.Errorf("%s %s: Access-Control-Allow-Headers = %q, want none", method, path, got)
+			}
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodOptions, "/v1/models", nil)
+	req.Header.Set("Origin", "https://app.example")
+	req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	recorder := httptest.NewRecorder()
+	server.engine.ServeHTTP(recorder, req)
+	if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("/v1/models Access-Control-Allow-Origin = %q, want *", got)
+	}
+}
