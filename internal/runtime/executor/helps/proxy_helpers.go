@@ -117,15 +117,20 @@ const (
 	// sockets per upstream host than the standard library default.
 	proxyPoolDefaultMaxIdleConnsPerHost = 2
 
-	// proxyPoolKeepAlivePeriod is the TCP keepalive interval stamped on every
-	// dialed upstream connection. Keepalive is what turns a silently dead peer
-	// (NAT timeout, killed proxy, dropped mobile link) into an error in tens of
-	// seconds instead of a request that blocks on TCP retransmits. It matches
-	// net.Dialer's default and only probes idle sockets, so it never truncates a
-	// long stream that is still flowing. It must stay under 30s: Claude streams
-	// go silent for longer than that while the model thinks, and with a 30s idle
-	// time the path to api.anthropic.com dropped them before the first probe.
+	// proxyPoolKeepAlivePeriod is the TCP keepalive idle time stamped on every
+	// dialed pooled upstream connection. Keepalive is what turns a silently dead
+	// peer (NAT timeout, killed proxy, dropped mobile link) into an error in tens
+	// of seconds instead of a request that blocks on TCP retransmits. It matches
+	// net.Dialer's default. Claude Code connections use claudeKeepAliveIdle.
 	proxyPoolKeepAlivePeriod = 15 * time.Second
+
+	// claudeKeepAliveIdle is the TCP keepalive idle time on Claude Code uTLS
+	// connections. A Claude stream goes silent while the model thinks, and the
+	// hub's resets of such streams land on the first keepalive probe: at 30-32s
+	// with a 30s idle time (Nov 8 - Dec 6, 767 of 777 resets) and at 15-17s
+	// after it moved to 15s (80 of 91). Probing only after 5 minutes of silence
+	// keeps those streams alive while still catching a dead peer eventually.
+	claudeKeepAliveIdle = 5 * time.Minute
 
 	// proxyPoolCapacity bounds how many credential-scoped pools stay alive.
 	//
@@ -492,12 +497,18 @@ func buildPooledBaseTransport(proxyURL string) (*http.Transport, error) {
 	return tr, nil
 }
 
-// stampProxyKeepAlive enables TCP keepalive on a freshly dialed upstream
-// connection and sets its idle time to proxyPoolKeepAlivePeriod. Dialers that
-// already enable keepalive (net/http's at 30s, proxy.Direct at Go's 15s default)
-// get their idle time overridden; the probe interval and count stay as dialed.
-// Keepalive only probes idle sockets, so a live stream is never cut.
+// stampProxyKeepAlive enables TCP keepalive on a freshly dialed pooled upstream
+// connection with an idle time of proxyPoolKeepAlivePeriod.
 func stampProxyKeepAlive(conn net.Conn) net.Conn {
+	return stampKeepAlive(conn, proxyPoolKeepAlivePeriod)
+}
+
+// stampKeepAlive enables TCP keepalive on a freshly dialed upstream connection
+// and sets its idle time. Dialers that already enable keepalive (net/http's at
+// 30s, proxy.Direct at Go's 15s default) get their idle time overridden; the
+// probe interval and count stay as dialed. A stream that is silent for longer
+// than idle gets probed.
+func stampKeepAlive(conn net.Conn, idle time.Duration) net.Conn {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
 		return conn
@@ -505,7 +516,7 @@ func stampProxyKeepAlive(conn net.Conn) net.Conn {
 	if err := tcp.SetKeepAlive(true); err != nil {
 		return conn
 	}
-	if err := tcp.SetKeepAlivePeriod(proxyPoolKeepAlivePeriod); err != nil {
+	if err := tcp.SetKeepAlivePeriod(idle); err != nil {
 		return conn
 	}
 	return conn
