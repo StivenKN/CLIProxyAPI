@@ -13,11 +13,13 @@ import (
 )
 
 const (
-	DefaultRegistryURL = "https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json"
-	DefaultSourceID    = "official"
-	DefaultSourceName  = "Official"
-	SchemaVersion      = 1
-	SchemaVersionV2    = 2
+	// DefaultSourceID and DefaultSourceName label the single registry a
+	// management handler override points at. There is no built-in registry
+	// URL: only registries listed in plugins.store-sources are queried.
+	DefaultSourceID   = "official"
+	DefaultSourceName = "Official"
+	SchemaVersion     = 1
+	SchemaVersionV2   = 2
 
 	InstallTypeGitHubRelease = "github-release"
 	InstallTypeDirect        = "direct"
@@ -86,18 +88,12 @@ type Platform struct {
 	GOARCH string `json:"goarch"`
 }
 
-func DefaultSource() Source {
-	return Source{
-		ID:   DefaultSourceID,
-		Name: DefaultSourceName,
-		URL:  DefaultRegistryURL,
-	}
-}
-
+// NormalizeSources turns the configured registry URLs into sources, dropping
+// blanks and duplicates. It returns no sources when none are configured.
 func NormalizeSources(registryURLs []string) ([]Source, error) {
-	out := []Source{DefaultSource()}
-	seenIDs := map[string]string{DefaultSourceID: DefaultRegistryURL}
-	seenURLs := map[string]struct{}{DefaultRegistryURL: {}}
+	out := make([]Source, 0, len(registryURLs))
+	seenIDs := map[string]string{}
+	seenURLs := map[string]struct{}{}
 	for _, registryURL := range registryURLs {
 		registryURL = strings.TrimSpace(registryURL)
 		if registryURL == "" {

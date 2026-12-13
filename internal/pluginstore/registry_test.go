@@ -1,6 +1,9 @@
 package pluginstore
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -323,23 +326,48 @@ func TestValidateRegistryRejectsInvalidEntries(t *testing.T) {
 	}
 }
 
-func TestNormalizeSourcesAppendsURLsToDefaultSource(t *testing.T) {
+func TestNormalizeSourcesHasNoBuiltInRegistry(t *testing.T) {
+	t.Parallel()
+
+	sources, errNormalize := NormalizeSources(nil)
+	if errNormalize != nil {
+		t.Fatalf("NormalizeSources() error = %v", errNormalize)
+	}
+	if len(sources) != 0 {
+		t.Fatalf("sources = %#v, want none without configured registries", sources)
+	}
+}
+
+func TestFetchRegistryWithoutURLMakesNoRequest(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	client := Client{HTTPClient: pluginIdentityDoerFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"schema_version":1,"plugins":[]}`))}, nil
+	})}
+	if _, errFetch := client.FetchRegistry(context.Background()); errFetch == nil {
+		t.Fatal("FetchRegistry() error = nil, want missing registry URL error")
+	}
+	if calls != 0 {
+		t.Fatalf("calls = %d, want no request without a configured registry", calls)
+	}
+}
+
+func TestNormalizeSourcesReturnsConfiguredURLs(t *testing.T) {
 	t.Parallel()
 
 	sources, errNormalize := NormalizeSources([]string{" https://community.example/registry.json "})
 	if errNormalize != nil {
 		t.Fatalf("NormalizeSources() error = %v", errNormalize)
 	}
-	if len(sources) != 2 {
-		t.Fatalf("sources len = %d, want 2", len(sources))
+	if len(sources) != 1 {
+		t.Fatalf("sources len = %d, want 1", len(sources))
 	}
-	if sources[0].ID != DefaultSourceID || sources[0].URL != DefaultRegistryURL {
-		t.Fatalf("default source = %#v", sources[0])
-	}
-	if sources[1].ID != SourceID("https://community.example/registry.json") ||
-		sources[1].Name != "community.example" ||
-		sources[1].URL != "https://community.example/registry.json" {
-		t.Fatalf("third-party source = %#v", sources[1])
+	if sources[0].ID != SourceID("https://community.example/registry.json") ||
+		sources[0].Name != "community.example" ||
+		sources[0].URL != "https://community.example/registry.json" {
+		t.Fatalf("third-party source = %#v", sources[0])
 	}
 }
 
@@ -347,7 +375,7 @@ func TestNormalizeSourcesSkipsDuplicates(t *testing.T) {
 	t.Parallel()
 
 	sources, errNormalize := NormalizeSources([]string{
-		DefaultRegistryURL,
+		"https://other.example/registry.json",
 		"https://community.example/registry.json",
 		"https://community.example/registry.json",
 	})
