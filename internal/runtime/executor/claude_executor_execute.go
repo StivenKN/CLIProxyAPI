@@ -407,6 +407,8 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 			eventBuf.Reset()
 		}
 		if upstreamStreamErr != nil {
+			// Nothing reached the client yet, so keep the request retryable.
+			upstreamStreamErr = claudeStreamFailure(upstreamStreamErr, false)
 			upstreamStreamErr = wrapClaudeFastRequestError(fastRequest, httpResp.StatusCode, upstreamStreamErr)
 			helps.RecordAPIResponseError(ctx, e.cfg, upstreamStreamErr)
 			streamUsage.PublishFailure(ctx, reporter, upstreamStreamErr)
