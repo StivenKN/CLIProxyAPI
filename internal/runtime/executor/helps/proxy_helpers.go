@@ -128,8 +128,11 @@ const (
 	// connections. A Claude stream goes silent while the model thinks, and the
 	// hub's resets of such streams land on the first keepalive probe: at 30-32s
 	// with a 30s idle time (Nov 8 - Dec 6, 767 of 777 resets) and at 15-17s
-	// after it moved to 15s (80 of 91). Probing only after 2 minutes of silence
-	// spares most thinking pauses while still catching a dead peer in minutes.
+	// after it moved to 15s (80 of 91). Why is still open: if the probe itself
+	// triggers the reset, a 2-minute idle spares most thinking pauses; if the
+	// path forgets silent flows and probes were keeping them alive, resets rise
+	// and this should go back to 15s. The probe interval and count stay at the
+	// dialer's 15s x 9, so a dead peer is still caught within a few minutes.
 	claudeKeepAliveIdle = 2 * time.Minute
 
 	// proxyPoolCapacity bounds how many credential-scoped pools stay alive.
