@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -189,12 +190,26 @@ func updateNestedScalarYAML(data []byte, path []string, value string) ([]byte, e
 }
 
 // NormalizeCommentIndentation removes indentation from standalone YAML comment lines to keep them left aligned.
+// Lines inside a literal (|) or folded (>) block scalar are content, not comments, and are left as is.
 func NormalizeCommentIndentation(data []byte) []byte {
 	lines := bytes.Split(data, []byte("\n"))
 	changed := false
+	blockIndent := -1 // indentation of the line that opened the current block scalar
 	for i, line := range lines {
 		trimmed := bytes.TrimLeft(line, " \t")
+		indent := len(line) - len(trimmed)
+		if blockIndent >= 0 {
+			// Skipping every deeper line is deliberately broad: it may leave a
+			// sibling comment indented, but never touches scalar content.
+			if len(bytes.TrimSpace(trimmed)) == 0 || indent > blockIndent {
+				continue
+			}
+			blockIndent = -1
+		}
 		if len(trimmed) == 0 || trimmed[0] != '#' {
+			if blockScalarHeader.Match(trimmed) {
+				blockIndent = indent
+			}
 			continue
 		}
 		if len(trimmed) == len(line) {
@@ -208,6 +223,10 @@ func NormalizeCommentIndentation(data []byte) []byte {
 	}
 	return bytes.Join(lines, []byte("\n"))
 }
+
+// blockScalarHeader matches a line whose value starts a block scalar, such as
+// "key: |", "- >-", "key: &a !!str |" or "key: |2 # note".
+var blockScalarHeader = regexp.MustCompile(`(?:^|:\s|-\s)\s*(?:[!&]\S*\s+)*[|>][-+1-9]*\s*(?:#.*)?$`)
 
 // getOrCreateMapValue finds the value node for a given key in a mapping node.
 // If not found, it appends a new key/value pair and returns the new value node.
