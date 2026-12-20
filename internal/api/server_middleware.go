@@ -539,21 +539,14 @@ func closeUnconsumedRequestOnAbort(c *gin.Context) {
 
 func accessAuthMiddleware(manager *sdkaccess.Manager, allowKeyless, realtimeError bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if len(manager.Providers()) == 0 && allowKeyless {
-			middleware.CaptureAuthenticatedRequestBody(c)
-			if c.IsAborted() {
-				return
-			}
-			c.Next()
-			return
-		}
-
 		var (
 			result *sdkaccess.Result
 			err    *sdkaccess.AuthError
 		)
 		if len(manager.Providers()) == 0 {
-			err = errNoAccessProviders
+			if !allowKeyless {
+				err = errNoAccessProviders
+			}
 		} else {
 			result, err = manager.Authenticate(c.Request.Context(), c.Request)
 		}

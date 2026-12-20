@@ -53,7 +53,7 @@ func TestClientAPIWithoutKeysRequiresLoopbackBind(t *testing.T) {
 		{host: "192.168.1.10", want: http.StatusUnauthorized},
 		{host: "127.0.0.1", want: http.StatusOK},
 		{host: "localhost", want: http.StatusOK},
-		{host: "::1", want: http.StatusOK},
+		{host: "[::1]", want: http.StatusOK},
 	} {
 		t.Run(test.host, func(t *testing.T) {
 			server := newTestServerWithConfig(t, &proxyconfig.Config{Host: test.host})
