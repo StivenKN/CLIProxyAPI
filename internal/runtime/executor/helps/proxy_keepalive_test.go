@@ -59,8 +59,8 @@ func TestClaudeCodeDialProbesWithinFifteenSecondsOfSilence(t *testing.T) {
 
 	var dialed *net.TCPConn
 	dialer := contextDialerFunc(func(ctx context.Context, network, _ string) (net.Conn, error) {
-		// proxy.Direct dials with Go's default 15s keepalive; start from the same state.
-		conn, err := (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		// Dial without keepalive so the test sees only what the Claude dial stamps.
+		conn, err := (&net.Dialer{KeepAlive: -1}).DialContext(ctx, network, server.Listener.Addr().String())
 		if err == nil {
 			dialed = conn.(*net.TCPConn)
 		}
@@ -74,7 +74,7 @@ func TestClaudeCodeDialProbesWithinFifteenSecondsOfSilence(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if idle := keepAliveIdle(t, dialed); idle > 15*time.Second {
+	if idle := keepAliveIdle(t, dialed); idle <= 0 || idle > 15*time.Second {
 		t.Fatalf("keepalive idle = %s, want at most 15s", idle)
 	}
 }

@@ -120,15 +120,15 @@ const (
 	// proxyPoolKeepAlivePeriod is the TCP keepalive idle time stamped on every
 	// dialed upstream connection, including Claude Code's uTLS dial. Keepalive is
 	// what turns a silently dead peer (NAT timeout, killed proxy, dropped mobile
-	// link) into an error in tens of seconds instead of a request that blocks on
-	// TCP retransmits. It matches net.Dialer's default and only probes idle
+	// link) into an error within a few minutes instead of a request that blocks
+	// on TCP retransmits. It matches net.Dialer's default and only probes idle
 	// sockets, so it never truncates a long stream that is still flowing.
 	//
 	// The hub's Claude stream resets land on the first probe at any idle time:
 	// 30-32s with a 30s idle, 15-17s with 15s, and 120-124s during a week at 2
-	// minutes (Dec 13-20), at the same rate of about 7 in 1,000. A longer idle
-	// spared no stream; those flows were already dead and only reported later.
-	// Keep it short so a dead stream fails fast.
+	// minutes (Dec 13-20). The rate stayed about 7 in 1,000 at both 15s and 2m,
+	// so a longer idle spared no stream; it only reported the reset later, and
+	// it made stalled TLS handshakes take 2-5 minutes to fail. Keep it short.
 	proxyPoolKeepAlivePeriod = 15 * time.Second
 
 	// proxyPoolCapacity bounds how many credential-scoped pools stay alive.
