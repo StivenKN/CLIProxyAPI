@@ -155,6 +155,12 @@ func (a *Applier) normalizeClaudeBudgetDoc(doc *ojson.Doc, budgetTokens int, mod
 		minBudget = modelInfo.Thinking.Min
 	}
 	if minBudget > 0 && adjustedBudget > 0 && adjustedBudget < minBudget {
+		// Claude requires minBudget <= budget_tokens < max_tokens. When max_tokens
+		// leaves no room for the minimum, thinking cannot fit, so turn it off
+		// instead of sending a budget Claude rejects.
+		if adjustedBudget != budgetTokens {
+			disableThinkingDoc(doc, modelInfo)
+		}
 		return
 	}
 
