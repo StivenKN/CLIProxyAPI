@@ -47,7 +47,8 @@ func TestResponseCompressionServerHotReload(t *testing.T) {
 }
 
 func TestWebsocketCompressionServerHotReload(t *testing.T) {
-	cfg := &config.Config{}
+	// Keyless access is allowed only on a loopback-bound server.
+	cfg := &config.Config{Host: "127.0.0.1"}
 	server := newTestServerWithConfig(t, cfg)
 	httpServer := httptest.NewServer(server.engine)
 	defer httpServer.Close()

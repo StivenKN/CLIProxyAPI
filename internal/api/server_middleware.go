@@ -501,14 +501,30 @@ func corsAllowHeadersValue(req *http.Request) string {
 }
 
 // AuthMiddleware returns a Gin middleware handler that authenticates requests
-// using the configured authentication providers. When no providers are available,
-// it allows all requests (legacy behaviour).
-func AuthMiddleware(manager *sdkaccess.Manager) gin.HandlerFunc {
-	return accessAuthMiddleware(manager, false)
+// using the configured authentication providers. When no providers are configured
+// it lets requests through only if allowKeyless is set (the server binds to
+// loopback only); otherwise it rejects them with 401.
+func AuthMiddleware(manager *sdkaccess.Manager, allowKeyless bool) gin.HandlerFunc {
+	return accessAuthMiddleware(manager, allowKeyless, false)
 }
 
-func realtimeStandardAuthMiddleware(manager *sdkaccess.Manager) gin.HandlerFunc {
-	return accessAuthMiddleware(manager, true)
+func realtimeStandardAuthMiddleware(manager *sdkaccess.Manager, allowKeyless bool) gin.HandlerFunc {
+	return accessAuthMiddleware(manager, allowKeyless, true)
+}
+
+// errNoAccessProviders rejects client API requests on a server that has no API
+// keys (or other access providers) configured and is reachable beyond loopback.
+var errNoAccessProviders = sdkaccess.NewDeniedError("No API keys are configured; set access.api-keys in the config, or set server.host to 127.0.0.1 to allow keyless local access", http.StatusUnauthorized)
+
+// isLoopbackHost reports whether a configured bind host accepts loopback
+// connections only. An empty host binds every interface.
+func isLoopbackHost(host string) bool {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func closeUnconsumedRequestOnAbort(c *gin.Context) {
@@ -521,9 +537,9 @@ func closeUnconsumedRequestOnAbort(c *gin.Context) {
 	}
 }
 
-func accessAuthMiddleware(manager *sdkaccess.Manager, realtimeError bool) gin.HandlerFunc {
+func accessAuthMiddleware(manager *sdkaccess.Manager, allowKeyless, realtimeError bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if manager == nil {
+		if len(manager.Providers()) == 0 && allowKeyless {
 			middleware.CaptureAuthenticatedRequestBody(c)
 			if c.IsAborted() {
 				return
@@ -532,7 +548,15 @@ func accessAuthMiddleware(manager *sdkaccess.Manager, realtimeError bool) gin.Ha
 			return
 		}
 
-		result, err := manager.Authenticate(c.Request.Context(), c.Request)
+		var (
+			result *sdkaccess.Result
+			err    *sdkaccess.AuthError
+		)
+		if len(manager.Providers()) == 0 {
+			err = errNoAccessProviders
+		} else {
+			result, err = manager.Authenticate(c.Request.Context(), c.Request)
+		}
 		if err == nil {
 			if result != nil {
 				c.Set("userApiKey", result.Principal)
@@ -582,8 +606,8 @@ func accessAuthMiddleware(manager *sdkaccess.Manager, realtimeError bool) gin.Ha
 	}
 }
 
-func realtimeAuthMiddleware(manager *sdkaccess.Manager, handler *codexlive.Handler) gin.HandlerFunc {
-	fallback := realtimeStandardAuthMiddleware(manager)
+func realtimeAuthMiddleware(manager *sdkaccess.Manager, allowKeyless bool, handler *codexlive.Handler) gin.HandlerFunc {
+	fallback := realtimeStandardAuthMiddleware(manager, allowKeyless)
 	return func(c *gin.Context) {
 		authorization, matched, errAuthenticate := handler.AuthenticateClientSecret(c.Request)
 		if !matched {
