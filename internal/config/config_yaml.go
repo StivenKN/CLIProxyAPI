@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
 
@@ -117,7 +118,7 @@ func SaveConfigPreserveComments(configFile string, cfg *Config, migrateV8 ...boo
 			return fmt.Errorf("decode migrated config: %w", err)
 		}
 	}
-	if err = os.WriteFile(configFile, data, 0600); err != nil {
+	if err = WriteConfigFile(configFile, data); err != nil {
 		return err
 	}
 	if migrated != nil {
@@ -138,7 +139,7 @@ func SaveConfigPreserveCommentsUpdateNestedScalar(configFile string, path []stri
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configFile, data, 0600)
+	return WriteConfigFile(configFile, data)
 }
 
 // updateNestedScalarYAML returns data with the nested scalar key path like ["a","b"] set to
@@ -187,6 +188,26 @@ func updateNestedScalarYAML(data []byte, path []string, value string) ([]byte, e
 		return nil, errClose
 	}
 	return NormalizeCommentIndentation(buf.Bytes()), nil
+}
+
+// WriteConfigFile writes the config file in place, keeping its inode for bind
+// mounts, and restricts it to its owner: it holds client API keys, provider keys
+// and the management secret. os.WriteFile applies its mode only when it creates
+// the file, so an existing world-readable config would otherwise stay readable.
+func WriteConfigFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	// Restrict before writing so new secrets never land in a wider file.
+	if errChmod := f.Chmod(0o600); errChmod != nil {
+		log.WithError(errChmod).Warn("could not restrict config file permissions to 0600")
+	}
+	if _, errWrite := f.Write(data); errWrite != nil {
+		_ = f.Close()
+		return errWrite
+	}
+	return f.Close()
 }
 
 // NormalizeCommentIndentation removes indentation from standalone YAML comment lines to keep them left aligned.

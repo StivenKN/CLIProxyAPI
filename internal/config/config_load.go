@@ -52,7 +52,7 @@ func PrepareConfigFileForUpload(configFile string) error {
 	if bytes.Equal(prepared, data) {
 		return nil
 	}
-	if errWrite := os.WriteFile(configFile, prepared, 0600); errWrite != nil {
+	if errWrite := WriteConfigFile(configFile, prepared); errWrite != nil {
 		return fmt.Errorf("failed to write prepared config file: %w", errWrite)
 	}
 	return nil
@@ -351,7 +351,7 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 		return nil, errLayout
 	}
 	if changed {
-		if errWrite := os.WriteFile(configFile, cleaned, 0600); errWrite != nil {
+		if errWrite := WriteConfigFile(configFile, cleaned); errWrite != nil {
 			return nil, fmt.Errorf("clean conflicting config fields: %w", errWrite)
 		}
 	}
