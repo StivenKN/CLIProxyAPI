@@ -194,13 +194,19 @@ func updateNestedScalarYAML(data []byte, path []string, value string) ([]byte, e
 // and the management secret. os.WriteFile applies its mode only when it creates
 // the file, so an existing world-readable config would otherwise stay readable.
 func WriteConfigFile(path string, data []byte) error {
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		log.WithError(err).Warn("could not restrict config file permissions to 0600")
+	// Restrict before writing so new secrets never land in a wider file.
+	if errChmod := f.Chmod(0o600); errChmod != nil {
+		log.WithError(errChmod).Warn("could not restrict config file permissions to 0600")
 	}
-	return nil
+	if _, errWrite := f.Write(data); errWrite != nil {
+		_ = f.Close()
+		return errWrite
+	}
+	return f.Close()
 }
 
 // NormalizeCommentIndentation removes indentation from standalone YAML comment lines to keep them left aligned.
