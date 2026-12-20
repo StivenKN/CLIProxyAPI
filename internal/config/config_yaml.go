@@ -199,16 +199,17 @@ func NormalizeCommentIndentation(data []byte) []byte {
 		trimmed := bytes.TrimLeft(line, " \t")
 		indent := len(line) - len(trimmed)
 		if blockIndent >= 0 {
+			// Skipping every deeper line is deliberately broad: it may leave a
+			// sibling comment indented, but never touches scalar content.
 			if len(bytes.TrimSpace(trimmed)) == 0 || indent > blockIndent {
 				continue
 			}
 			blockIndent = -1
 		}
-		if blockScalarHeader.Match(trimmed) {
-			blockIndent = indent
-			continue
-		}
 		if len(trimmed) == 0 || trimmed[0] != '#' {
+			if blockScalarHeader.Match(trimmed) {
+				blockIndent = indent
+			}
 			continue
 		}
 		if len(trimmed) == len(line) {
@@ -224,8 +225,8 @@ func NormalizeCommentIndentation(data []byte) []byte {
 }
 
 // blockScalarHeader matches a line whose value starts a block scalar, such as
-// "key: |", "- >-" or "key: |2 # note".
-var blockScalarHeader = regexp.MustCompile(`(?:^|:\s|^-\s)\s*[|>][-+1-9]*\s*(?:#.*)?$`)
+// "key: |", "- >-", "key: &a !!str |" or "key: |2 # note".
+var blockScalarHeader = regexp.MustCompile(`(?:^|:\s|-\s)\s*(?:[!&]\S*\s+)*[|>][-+1-9]*\s*(?:#.*)?$`)
 
 // getOrCreateMapValue finds the value node for a given key in a mapping node.
 // If not found, it appends a new key/value pair and returns the new value node.

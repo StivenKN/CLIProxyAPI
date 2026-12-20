@@ -44,6 +44,16 @@ management:
 	}
 }
 
+// Tags and anchors may precede the block indicator; yaml.v3 keeps them on save.
+func TestNormalizeCommentIndentationKeepsTaggedBlockScalars(t *testing.T) {
+	for _, header := range []string{"k: &a |", "k: !!str |", "k: !custom >-", "- - |"} {
+		in := "x:\n  " + header + "\n    line\n    # content\n"
+		if got := string(NormalizeCommentIndentation([]byte(in))); got != in {
+			t.Fatalf("%q: content changed:\n%s", header, got)
+		}
+	}
+}
+
 func TestNormalizeCommentIndentationStillAlignsComments(t *testing.T) {
 	in := "a:\n  # note\n  b: |\n    # content\n  # after\n  c: 1\n"
 	want := "a:\n# note\n  b: |\n    # content\n# after\n  c: 1\n"
