@@ -118,22 +118,18 @@ const (
 	proxyPoolDefaultMaxIdleConnsPerHost = 2
 
 	// proxyPoolKeepAlivePeriod is the TCP keepalive idle time stamped on every
-	// dialed pooled upstream connection. Keepalive is what turns a silently dead
-	// peer (NAT timeout, killed proxy, dropped mobile link) into an error in tens
-	// of seconds instead of a request that blocks on TCP retransmits. It matches
-	// net.Dialer's default. Claude Code connections use claudeKeepAliveIdle.
+	// dialed upstream connection, including Claude Code's uTLS dial. Keepalive is
+	// what turns a silently dead peer (NAT timeout, killed proxy, dropped mobile
+	// link) into an error within a few minutes instead of a request that blocks
+	// on TCP retransmits. It matches net.Dialer's default and only probes idle
+	// sockets, so it never truncates a long stream that is still flowing.
+	//
+	// The hub's Claude stream resets land on the first probe at any idle time:
+	// 30-32s with a 30s idle, 15-17s with 15s, and 120-124s during a week at 2
+	// minutes (Dec 13-20). The rate stayed about 7 in 1,000 at both 15s and 2m,
+	// so a longer idle spared no stream; it only reported the reset later, and
+	// it made stalled TLS handshakes take 2-5 minutes to fail. Keep it short.
 	proxyPoolKeepAlivePeriod = 15 * time.Second
-
-	// claudeKeepAliveIdle is the TCP keepalive idle time on Claude Code uTLS
-	// connections. A Claude stream goes silent while the model thinks, and the
-	// hub's resets of such streams land on the first keepalive probe: at 30-32s
-	// with a 30s idle time (Nov 8 - Dec 6, 767 of 777 resets) and at 15-17s
-	// after it moved to 15s (80 of 91). Why is still open: if the probe itself
-	// triggers the reset, a 2-minute idle spares most thinking pauses; if the
-	// path forgets silent flows and probes were keeping them alive, resets rise
-	// and this should go back to 15s. The probe interval and count stay at the
-	// dialer's 15s x 9, so a dead peer is still caught within a few minutes.
-	claudeKeepAliveIdle = 2 * time.Minute
 
 	// proxyPoolCapacity bounds how many credential-scoped pools stay alive.
 	//
@@ -500,18 +496,12 @@ func buildPooledBaseTransport(proxyURL string) (*http.Transport, error) {
 	return tr, nil
 }
 
-// stampProxyKeepAlive enables TCP keepalive on a freshly dialed pooled upstream
-// connection with an idle time of proxyPoolKeepAlivePeriod.
+// stampProxyKeepAlive enables TCP keepalive on a freshly dialed upstream
+// connection and sets its idle time to proxyPoolKeepAlivePeriod. Dialers that
+// already enable keepalive (net/http's at 30s, proxy.Direct at Go's 15s default)
+// get their idle time overridden; the probe interval and count stay as dialed.
+// Keepalive only probes idle sockets, so a live stream is never cut.
 func stampProxyKeepAlive(conn net.Conn) net.Conn {
-	return stampKeepAlive(conn, proxyPoolKeepAlivePeriod)
-}
-
-// stampKeepAlive enables TCP keepalive on a freshly dialed upstream connection
-// and sets its idle time. Dialers that already enable keepalive (net/http's at
-// 30s, proxy.Direct at Go's 15s default) get their idle time overridden; the
-// probe interval and count stay as dialed. A stream that is silent for longer
-// than idle gets probed.
-func stampKeepAlive(conn net.Conn, idle time.Duration) net.Conn {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
 		return conn
@@ -519,7 +509,7 @@ func stampKeepAlive(conn net.Conn, idle time.Duration) net.Conn {
 	if err := tcp.SetKeepAlive(true); err != nil {
 		return conn
 	}
-	if err := tcp.SetKeepAlivePeriod(idle); err != nil {
+	if err := tcp.SetKeepAlivePeriod(proxyPoolKeepAlivePeriod); err != nil {
 		return conn
 	}
 	return conn
