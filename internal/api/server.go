@@ -69,6 +69,10 @@ type Server struct {
 	// accessManager handles request authentication providers.
 	accessManager *sdkaccess.Manager
 
+	// keylessAccessAllowed lets client API requests through when no access
+	// provider is configured. It is set only when the server binds to loopback.
+	keylessAccessAllowed bool
+
 	// requestLogger is the request logger instance for dynamic configuration updates.
 	requestLogger logging.RequestLogger
 	loggerToggle  func(bool)
@@ -164,6 +168,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 		tunnelHub:                    wstunnel.NewHub(wstunnel.Options{}),
 		cfg:                          cfg,
 		accessManager:                accessManager,
+		keylessAccessAllowed:         isLoopbackHost(cfg.Host),
 		configFilePath:               configFilePath,
 		currentPath:                  wd,
 		envManagementSecret:          envManagementSecret,
