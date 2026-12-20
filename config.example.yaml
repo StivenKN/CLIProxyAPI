@@ -125,7 +125,8 @@ management:
 
 # Client authentication for the proxy API. These are not upstream provider keys.
 access:
-  # API keys for authentication
+  # API keys for authentication. With no keys, the client API (/v1, /v1beta, ...)
+  # answers only when server.host is a loopback address; otherwise it returns 401.
   api-keys:
     - "your-api-key-1"
     - "your-api-key-2"
