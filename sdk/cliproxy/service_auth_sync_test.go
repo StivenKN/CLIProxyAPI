@@ -1120,6 +1120,7 @@ func TestEndToEndStatusPatch_RestoresModelsThroughServerPipeline(t *testing.T) {
 	}
 
 	cfg := &config.Config{
+		Host:    "127.0.0.1", // keyless client API access needs a loopback bind
 		AuthDir: authDir,
 		RemoteManagement: config.RemoteManagement{
 			SecretKey:   string(hashedSecret),
@@ -1618,6 +1619,7 @@ func TestEndToEndAuthFileReplacement_RestoresModelsInV1ModelsWithoutRestart(t *t
 	}
 
 	cfg := &config.Config{
+		Host:    "127.0.0.1", // keyless client API access needs a loopback bind
 		AuthDir: authDir,
 		RemoteManagement: config.RemoteManagement{
 			SecretKey:   string(hashedSecret),
@@ -1796,6 +1798,7 @@ func TestEndToEndAuthFilePatch_RestoresModelsInV1ModelsWithoutRestart(t *testing
 	}
 
 	cfg := &config.Config{
+		Host:    "127.0.0.1", // keyless client API access needs a loopback bind
 		AuthDir: authDir,
 		RemoteManagement: config.RemoteManagement{
 			SecretKey:   string(hashedSecret),
