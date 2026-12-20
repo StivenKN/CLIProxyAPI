@@ -111,9 +111,14 @@ func WriteConfig(path string, data []byte) error {
 		}
 	}
 	data = config.NormalizeCommentIndentation(data)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
+	}
+	// The config holds API keys and the management secret; keep it owner-only
+	// even when it already existed with a wider mode.
+	if errChmod := f.Chmod(0o600); errChmod != nil {
+		log.WithError(errChmod).Warn("could not restrict config file permissions to 0600")
 	}
 	if _, errWrite := f.Write(data); errWrite != nil {
 		_ = f.Close()
