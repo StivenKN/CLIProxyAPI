@@ -2,6 +2,10 @@ name: pr-test-build
 
 on:
   pull_request:
+  # Also test main itself: PRs that pass against an older main can break it
+  # once merged together, and release tags are cut from main.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
