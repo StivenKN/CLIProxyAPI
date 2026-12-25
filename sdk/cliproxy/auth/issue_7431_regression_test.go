@@ -15,6 +15,11 @@ import (
 )
 
 func TestIssue7431_LargeWeightedPoolRotatesAcrossTransientExclusionsAndCooldowns(t *testing.T) {
+	if raceDetectorEnabled {
+		// It sends one request at a time, so there is little to race, and the detector makes this
+		// pool take minutes. The run without the detector covers it.
+		t.Skip("sequential large-pool test, covered without the race detector")
+	}
 	for _, withAffinity := range []bool{false, true} {
 		name := "scheduler-fast-path"
 		if withAffinity {
